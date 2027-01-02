@@ -308,7 +308,7 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 				return a.emitError("sweep-prep", err, common.asJSON)
 			}
 
-			homeDir, repo, err := resolveHomeAndRepo(args, common.home)
+			homeDir, repo, err := a.resolveHomeAndRepo(args, common.home)
 			if err != nil {
 				return a.emitError("sweep-prep", err, common.asJSON)
 			}
@@ -316,13 +316,14 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 			if unfreezeFlag {
 				res, err := sweepreceipt.ReleaseFreeze(cmd.Context(), repo, sweepreceipt.FreezeOptions{
 					HomeDir: homeDir,
+					Env:     a.envMap(),
 				})
 				if err != nil {
 					return a.emitError("sweep-prep", err, common.asJSON)
 				}
 				if res != nil && res.OK && res.Mode != config.ModeExcluded {
 					freezeActive := false
-					syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hooks.CoordinatorSnapshotHints{
+					a.syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hooks.CoordinatorSnapshotHints{
 						FreezeActive: &freezeActive,
 					})
 				}
@@ -352,7 +353,7 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 			applyChangedFlag(flags, "base", baseFlag, &basePtr)
 			applyChangedFlag(flags, "test-cmd", testCmdFlag, &testCmdPtr)
 
-			selectedHarnesses, err := resolveOptionalHarnessesWithEnv(flags, harnessFlags)
+			selectedHarnesses, err := a.resolveOptionalHarnessesWithEnv(flags, harnessFlags)
 			if err != nil {
 				return a.emitError("sweep-prep", err, common.asJSON)
 			}
@@ -374,6 +375,7 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 					TestCmd:               testCmdPtr,
 					TestTimeout:           sweepprep.Int(testTimeout),
 					HomeDir:               homeDir,
+					Env:                   a.envMap(),
 					CacheDirOverride:      strings.TrimSpace(cacheDirFlag),
 					Simplify:              simplifyMode,
 					ScopePaths:            scopePaths,
@@ -458,6 +460,7 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 				OutPath:               outPath,
 				SkipChecks:            skipChecks,
 				HomeDir:               homeDir,
+				Env:                   a.envMap(),
 				PrevSHA:               prevSHAPtr,
 				ContextTokens:         contextTokensPtr,
 				MaxBytes:              maxBytesPtr,
@@ -499,9 +502,10 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 					Branch:  report.Branch,
 					BaseRef: report.BaseRef,
 					HomeDir: homeDir,
+					Env:     a.envMap(),
 				}
 				releaseFreezeOnSyncErr := func() {
-					_, _ = sweepreceipt.ReleaseFreeze(cmd.Context(), repo, sweepreceipt.FreezeOptions{HomeDir: homeDir})
+					_, _ = sweepreceipt.ReleaseFreeze(cmd.Context(), repo, sweepreceipt.FreezeOptions{HomeDir: homeDir, Env: a.envMap()})
 				}
 				wfStatus, werr := sweepreceipt.ReadBranchWorkflow(cmd.Context(), repo, wfOpts, false)
 				if werr != nil {
@@ -540,7 +544,7 @@ func (a *App) newSweepPrepCommand() *cobra.Command {
 					ofc := report.PriorFindings.OpenCount
 					hints.OpenFindingsCount = &ofc
 				}
-				syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hints)
+				a.syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hints)
 			}
 
 			exitErr := sweepPrepExitError(report.OK, report.Checks, report.OrchestrationMode, report.SpecialistRouting)

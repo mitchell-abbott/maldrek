@@ -95,6 +95,7 @@ func (a *App) newSyncCommand() *cobra.Command {
 			loadedCfg, _ := config.Load(cmd.Context(), repo, config.LoadOptions{
 				DisableLocal: true,
 				DisableUser:  true,
+				Env:          a.envMap(),
 			})
 
 			hasLegacyMigration := func(source, target string) bool {
@@ -151,11 +152,13 @@ func (a *App) newSyncCommand() *cobra.Command {
 				hasEntries, _ := skills.TailoredStoreHasEntries(skills.TailorStoreOptions{
 					RepoRoot: repo,
 					Config:   loadedCfg,
+					Env:      a.envMap(),
 				})
 				if hasEntries {
 					metaRes, metaErr := skills.SyncRepoSpecialistsMetadata(cmd.Context(), skills.SyncMetadataOptions{
 						RepoRoot: repo,
 						Config:   loadedCfg,
+						Env:      a.envMap(),
 						DryRun:   common.dryRun,
 					})
 					if metaErr != nil {

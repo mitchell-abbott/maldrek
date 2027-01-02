@@ -1,14 +1,13 @@
 package cli_test
 
 import (
-	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/mitchell-abbott/maldrek/v3/internal/cli"
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 )
 
@@ -181,9 +180,10 @@ func TestInstallGlobalAutoMigratesUserConfig(t *testing.T) {
 }
 
 func TestRunWithProgramAutoMigratesPersonalConfigs(t *testing.T) {
-	// Not parallel because it toggles MALDREK_NO_AUTO_MIGRATE via t.Setenv.
+	t.Parallel()
 	home := t.TempDir()
-	ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home})
+	env := isolatedCLIEnv(t, home)
+	ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home, Env: env})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,28 +202,27 @@ func TestRunWithProgramAutoMigratesPersonalConfigs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	run := func(args ...string) {
+	run := func(runEnv map[string]string, args ...string) {
 		t.Helper()
-		var stdout, stderr bytes.Buffer
-		_ = cli.RunWithProgram("maldrek", args, &stdout, &stderr)
+		_, _, _ = runCLIWithProgramEnv(t, "maldrek", runEnv, args...)
 	}
 
 	// Skips when MALDREK_NO_AUTO_MIGRATE=1, hooks, --dry-run, --check.
-	t.Setenv("MALDREK_NO_AUTO_MIGRATE", "1")
-	run("config", repo, "--home", home, "--json")
+	noMigrateEnv := maps.Clone(env)
+	noMigrateEnv["MALDREK_NO_AUTO_MIGRATE"] = "1"
+	run(noMigrateEnv, "config", repo, "--home", home, "--json")
 	if got, _ := os.ReadFile(ucPath); string(got) != origUC {
 		t.Errorf("MALDREK_NO_AUTO_MIGRATE=1 must skip auto-migration")
 	}
-	t.Setenv("MALDREK_NO_AUTO_MIGRATE", "")
-	run("config", repo, "--home", home, "--dry-run")
-	run("sync", repo, "--home", home, "--check")
-	run("hooks", "status", "--home", home)
+	run(env, "config", repo, "--home", home, "--dry-run")
+	run(env, "sync", repo, "--home", home, "--check")
+	run(env, "hooks", "status", "--home", home)
 	if got, _ := os.ReadFile(ucPath); string(got) != origUC {
 		t.Errorf("--dry-run, --check, and hooks must skip auto-migration")
 	}
 
 	// Normal command migrates user config.toml while never modifying git-tracked .maldrek.toml.
-	run("config", repo, "--home", home, "--json")
+	run(env, "config", repo, "--home", home, "--json")
 	gotUC, err := os.ReadFile(ucPath)
 	if err != nil {
 		t.Fatal(err)
@@ -268,14 +267,14 @@ func TestInitDefaultsSquashRejectsRemovedCatalogAndMapsAuditOff(t *testing.T) {
 }
 
 func TestRunWithProgramAutoMigrateScopeAndSyncParity(t *testing.T) {
-	// Not parallel because sync_user_heal_and_local_parity uses t.Setenv.
+	t.Parallel()
 
 	origLocal := "[maldrek]\nrecommended_specialist_catalog = \"\"\n[maldrek.hygiene]\nallow_overnight_loops = true\n"
 	origUC := "[maldrek]\nschema_version = 1\nprofile = \"standard\"\n[maldrek.hygiene]\nallow_overnight_loops = true\n"
 
-	writeUserCfg := func(t *testing.T, home, body string) string {
+	writeUserCfg := func(t *testing.T, home string, env map[string]string, body string) string {
 		t.Helper()
-		ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home})
+		ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home, Env: env})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -292,7 +291,8 @@ func TestRunWithProgramAutoMigrateScopeAndSyncParity(t *testing.T) {
 	t.Run("monorepo_subproject", func(t *testing.T) {
 		t.Parallel()
 		home := t.TempDir()
-		writeUserCfg(t, home, origUC)
+		env := isolatedCLIEnv(t, home)
+		writeUserCfg(t, home, env, origUC)
 		mono := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(mono, ".git"), 0o755); err != nil {
 			t.Fatal(err)
@@ -308,8 +308,7 @@ func TestRunWithProgramAutoMigrateScopeAndSyncParity(t *testing.T) {
 		if err := os.WriteFile(localPath, []byte(origLocal), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		var stdout, stderr bytes.Buffer
-		_ = cli.RunWithProgram("maldrek", []string{"config", sub, "--home", home, "--json"}, &stdout, &stderr)
+		_, _, _ = runCLIWithProgramEnv(t, "maldrek", env, "config", sub, "--home", home, "--json")
 		got, err := os.ReadFile(localPath)
 		if err != nil {
 			t.Fatal(err)
@@ -323,7 +322,8 @@ func TestRunWithProgramAutoMigrateScopeAndSyncParity(t *testing.T) {
 	t.Run("nongit_project_mode", func(t *testing.T) {
 		t.Parallel()
 		home := t.TempDir()
-		writeUserCfg(t, home, origUC)
+		env := isolatedCLIEnv(t, home)
+		writeUserCfg(t, home, env, origUC)
 		proj := t.TempDir()
 		if err := os.WriteFile(filepath.Join(proj, config.ConfigFilename), []byte("[maldrek]\nprofile = \"standard\"\n"), 0o644); err != nil {
 			t.Fatal(err)
@@ -332,8 +332,7 @@ func TestRunWithProgramAutoMigrateScopeAndSyncParity(t *testing.T) {
 		if err := os.WriteFile(localPath, []byte(origLocal), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		var stdout, stderr bytes.Buffer
-		_ = cli.RunWithProgram("maldrek", []string{"config", proj, "--home", home, "--json"}, &stdout, &stderr)
+		_, _, _ = runCLIWithProgramEnv(t, "maldrek", env, "config", proj, "--home", home, "--json")
 		got, err := os.ReadFile(localPath)
 		if err != nil {
 			t.Fatal(err)
@@ -347,21 +346,21 @@ func TestRunWithProgramAutoMigrateScopeAndSyncParity(t *testing.T) {
 	t.Run("global_mode_and_excluded_untouched", func(t *testing.T) {
 		t.Parallel()
 		home := t.TempDir()
+		env := isolatedCLIEnv(t, home)
 		excluded := t.TempDir()
 		globalRepo := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(globalRepo, ".git"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		ucWithExcl := "[maldrek]\nprofile = \"standard\"\n[maldrek.projectless]\nexclude_paths = [" + `"` + filepath.ToSlash(excluded) + `"` + "]\n"
-		writeUserCfg(t, home, ucWithExcl)
+		writeUserCfg(t, home, env, ucWithExcl)
 
 		for name, dir := range map[string]string{"global": globalRepo, "excluded": excluded} {
 			localPath := filepath.Join(dir, config.LocalConfigFilename)
 			if err := os.WriteFile(localPath, []byte(origLocal), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			var stdout, stderr bytes.Buffer
-			_ = cli.RunWithProgram("maldrek", []string{"config", dir, "--home", home, "--json"}, &stdout, &stderr)
+			_, _, _ = runCLIWithProgramEnv(t, "maldrek", env, "config", dir, "--home", home, "--json")
 			got, err := os.ReadFile(localPath)
 			if err != nil {
 				t.Fatal(err)
@@ -369,7 +368,7 @@ func TestRunWithProgramAutoMigrateScopeAndSyncParity(t *testing.T) {
 			if string(got) != origLocal {
 				t.Errorf("%s dir stray .maldrek.local.toml was unexpectedly modified:\n%s", name, string(got))
 			}
-			stateDir, err := config.ExternalStateDir(dir, config.ResolveOptions{HomeDir: home})
+			stateDir, err := config.ExternalStateDir(dir, config.ResolveOptions{HomeDir: home, Env: env})
 			if err == nil {
 				sentinel := filepath.Join(stateDir, "local-config-migrated-v3.json")
 				if _, lerr := os.Lstat(sentinel); !os.IsNotExist(lerr) {
@@ -381,11 +380,11 @@ func TestRunWithProgramAutoMigrateScopeAndSyncParity(t *testing.T) {
 
 	// 4. End-to-end sync migrates user config AND reports .maldrek.local.toml in legacy_migrations matching --dry-run.
 	t.Run("sync_user_heal_and_local_parity", func(t *testing.T) {
+		t.Parallel()
 		home := t.TempDir()
-		t.Setenv("HOME", home)
-		t.Setenv("USERPROFILE", home)
-		t.Setenv("XDG_CONFIG_HOME", "")
-		ucPath := writeUserCfg(t, home, origUC)
+		env := isolatedCLIEnv(t, home)
+		env["XDG_CONFIG_HOME"] = ""
+		ucPath := writeUserCfg(t, home, env, origUC)
 		repo := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
 			t.Fatal(err)
@@ -399,13 +398,13 @@ func TestRunWithProgramAutoMigrateScopeAndSyncParity(t *testing.T) {
 		}
 
 		// Dry-run reports .maldrek.local.toml without modifying it.
-		var dryOut, dryErr bytes.Buffer
-		if code := cli.RunWithProgram("maldrek", []string{"sync", repo, "--dry-run", "--json"}, &dryOut, &dryErr); code != 0 {
-			t.Fatalf("sync --dry-run failed (%d): %s %s", code, dryOut.String(), dryErr.String())
+		code, dryOut, dryErr := runCLIWithProgramEnv(t, "maldrek", env, "sync", repo, "--dry-run", "--json")
+		if code != 0 {
+			t.Fatalf("sync --dry-run failed (%d): %s %s", code, dryOut, dryErr)
 		}
 		var dryPayload map[string]any
-		if err := json.Unmarshal(dryOut.Bytes(), &dryPayload); err != nil {
-			t.Fatalf("sync --dry-run invalid JSON: %v\n%s", err, dryOut.String())
+		if err := json.Unmarshal([]byte(dryOut), &dryPayload); err != nil {
+			t.Fatalf("sync --dry-run invalid JSON: %v\n%s", err, dryOut)
 		}
 		findLocalMig := func(payload map[string]any) string {
 			migs, _ := payload["legacy_migrations"].([]any)
@@ -426,13 +425,13 @@ func TestRunWithProgramAutoMigrateScopeAndSyncParity(t *testing.T) {
 		}
 
 		// Live sync migrates user config AND reports .maldrek.local.toml in legacy_migrations.
-		var liveOut, liveErr bytes.Buffer
-		if code := cli.RunWithProgram("maldrek", []string{"sync", repo, "--json"}, &liveOut, &liveErr); code != 0 {
-			t.Fatalf("sync failed (%d): %s %s", code, liveOut.String(), liveErr.String())
+		code, liveOut, liveErr := runCLIWithProgramEnv(t, "maldrek", env, "sync", repo, "--json")
+		if code != 0 {
+			t.Fatalf("sync failed (%d): %s %s", code, liveOut, liveErr)
 		}
 		var livePayload map[string]any
-		if err := json.Unmarshal(liveOut.Bytes(), &livePayload); err != nil {
-			t.Fatalf("sync invalid JSON: %v\n%s", err, liveOut.String())
+		if err := json.Unmarshal([]byte(liveOut), &livePayload); err != nil {
+			t.Fatalf("sync invalid JSON: %v\n%s", err, liveOut)
 		}
 		if act := findLocalMig(livePayload); act != "migrated" {
 			t.Errorf("sync legacy_migrations action for %s = %q, want %q (payload=%v)", config.LocalConfigFilename, act, "migrated", livePayload["legacy_migrations"])

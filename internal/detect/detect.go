@@ -682,7 +682,7 @@ func DetectRepoOnboarding(ctx context.Context, repoRoot string, opts Options) (*
 		ctx = context.Background()
 	}
 
-	expandedRepo, err := config.ExpandUser(repoRoot)
+	expandedRepo, err := config.ExpandUserWithEnv(repoRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, &DetectError{
 			Msg: fmt.Sprintf("unable to resolve repository directory %s: %v", repoRoot, err),
@@ -717,7 +717,7 @@ func DetectRepoOnboarding(ctx context.Context, repoRoot string, opts Options) (*
 
 	resolvedHome := ""
 	if opts.HomeDir != "" {
-		expandedHome, hErr := config.ExpandUser(opts.HomeDir)
+		expandedHome, hErr := config.ExpandUserWithEnv(opts.HomeDir, opts.Env, opts.Platform)
 		if hErr != nil {
 			return nil, &DetectError{
 				Msg: fmt.Sprintf("unable to resolve home directory %s: %v", opts.HomeDir, hErr),

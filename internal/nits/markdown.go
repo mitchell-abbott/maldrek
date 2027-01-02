@@ -44,7 +44,6 @@ var (
 	categoryNameRE      = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,48}$`)
 	statusDelims        = map[rune]bool{' ': true, '(': true, ':': true, ';': true, ',': true, '-': true, '/': true, '\u2014': true, '\u2013': true}
 	isSymlinkOrJunction = fsutil.IsSymlinkOrJunction
-	detectGitBranchHook func(ctx context.Context, repoRoot string) string
 )
 
 func buildReservedNitCategories() map[string]bool {
@@ -216,9 +215,6 @@ func SanitizeMDCellInput(value, fieldName string, required bool) (string, error)
 // unborn HEAD before the first commit), or "" for non-git directories or
 // detached HEAD.
 func DetectCurrentGitBranch(ctx context.Context, repoRoot string) string {
-	if detectGitBranchHook != nil {
-		return detectGitBranchHook(ctx, repoRoot)
-	}
 	if ctx != nil && ctx.Err() != nil {
 		return ""
 	}

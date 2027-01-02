@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/nits"
 )
 
@@ -161,6 +162,7 @@ func (a *App) newNitsAddCommand() *cobra.Command {
 						AllowDuplicate: allowDuplicate,
 						DryRun:         rc.dryRun,
 						HomeDir:        rc.homeDir,
+						Env:            a.envMap(),
 					}
 					applyChangedFlag(rc.cmd.Flags(), "branch", branch, &opts.Branch)
 					return nits.AddNit(rc.cmd.Context(), rc.repoArg, opts)
@@ -217,11 +219,14 @@ func (a *App) newNitsResolveCommand() *cobra.Command {
 		Short: "Atomically mark a categorized nit as Resolved or Closed by ID.",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			homeDir, err := resolveHomeFlag(common.home)
+			homeDir, err := a.resolveHomeFlag(common.home)
 			if err != nil {
 				return a.emitError("nits resolve", err, common.asJSON)
 			}
-			repoArg := resolveRepoArg(args[1:])
+			repoArg, err := config.ExpandUserWithEnv(resolveRepoArg(args[1:]), a.envMap(), "")
+			if err != nil {
+				return a.emitError("nits resolve", err, common.asJSON)
+			}
 			opts := nits.ResolveOptions{
 				ID:       args[0],
 				Category: category,
@@ -230,6 +235,7 @@ func (a *App) newNitsResolveCommand() *cobra.Command {
 				Note:     note,
 				DryRun:   dryRun,
 				HomeDir:  homeDir,
+				Env:      a.envMap(),
 			}
 			applyChangedFlag(cmd.Flags(), "nits-dir", nitsDir, &opts.NitsDir)
 
@@ -281,6 +287,7 @@ func (a *App) newNitsLintCommand() *cobra.Command {
 				Strict:  strict,
 				NitsDir: rc.nitsDir,
 				HomeDir: rc.homeDir,
+				Env:     a.envMap(),
 			})
 			if err != nil {
 				return a.emitError(rc.cmdName, err, rc.asJSON)
@@ -345,6 +352,7 @@ func (a *App) newNitsArchiveCommand() *cobra.Command {
 						Category: category,
 						DryRun:   rc.dryRun,
 						HomeDir:  rc.homeDir,
+						Env:      a.envMap(),
 					})
 				},
 				func(res *nits.ArchiveResult) any {
@@ -418,6 +426,7 @@ func (a *App) newNitsListCommand() *cobra.Command {
 						IncludeArchive: includeArchive,
 						UnlinkedOnly:   unlinked,
 						HomeDir:        rc.homeDir,
+						Env:            a.envMap(),
 					})
 				},
 				func(res *nits.NitsListResult) any {

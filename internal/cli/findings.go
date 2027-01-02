@@ -167,6 +167,7 @@ func (a *App) newFindingsRecordCommand() *cobra.Command {
 				Step:           step,
 				DryRun:         p.dryRun,
 				HomeDir:        p.homeDir,
+				Env:            a.envMap(),
 			})
 		},
 	)
@@ -198,6 +199,7 @@ func (a *App) newFindingsDropCommand() *cobra.Command {
 				Branch:    p.branch,
 				DryRun:    p.dryRun,
 				HomeDir:   p.homeDir,
+				Env:       a.envMap(),
 			})
 		},
 	)
@@ -236,6 +238,7 @@ func (a *App) newFindingsCompleteCommand() *cobra.Command {
 				Force:       force,
 				DryRun:      p.dryRun,
 				HomeDir:     p.homeDir,
+				Env:         a.envMap(),
 			})
 		},
 	)
@@ -262,6 +265,7 @@ func (a *App) newFindingsArchiveCommand() *cobra.Command {
 				KeepRecent: keepRecent,
 				DryRun:     p.dryRun,
 				HomeDir:    p.homeDir,
+				Env:        a.envMap(),
 			})
 		},
 	)
@@ -295,6 +299,7 @@ func (a *App) newFindingsListCommand() *cobra.Command {
 			opts := findings.ListOptions{
 				StatusFilter: status,
 				HomeDir:      homeDir,
+				Env:          a.envMap(),
 			}
 			applyChangedFlag(cmd.Flags(), "branch", branch, &opts.Branch)
 

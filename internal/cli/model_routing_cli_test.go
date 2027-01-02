@@ -1414,8 +1414,8 @@ func mustJSONString(t *testing.T, s string) string {
 }
 
 // I7-2: user_config_masked warning propagates across CLI surfaces and suppresses tier_map unconfigured hints.
-// Serial because it mutates XDG_CONFIG_HOME and HOME via t.Setenv.
 func TestSkillsMatchUserConfigMaskedEnvCLI(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("XDG_CONFIG_HOME temp-dir masking is POSIX-only")
 	}
@@ -1425,8 +1425,10 @@ func TestSkillsMatchUserConfigMaskedEnvCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(xdgTmp) })
-	t.Setenv("XDG_CONFIG_HOME", xdgTmp)
-	t.Setenv("HOME", home)
+	env := map[string]string{
+		"XDG_CONFIG_HOME": xdgTmp,
+		"HOME":            home,
+	}
 
 	repo := t.TempDir()
 	cacheDir := t.TempDir()
@@ -1443,20 +1445,20 @@ func TestSkillsMatchUserConfigMaskedEnvCLI(t *testing.T) {
 	runGitFixture(t, repo, "commit", "-m", "feat: run")
 
 	// 1. user-config show (JSON + table)
-	code, out, errOut := runCLI(t, nil, "user-config", "show", "--home", home, "--json")
+	code, out, errOut := runCLIWithEnv(t, nil, env, "user-config", "show", "--home", home, "--json")
 	if code != 0 {
 		t.Fatalf("user-config show --json failed (%d): out=%s err=%s", code, out, errOut)
 	}
 	if !strings.Contains(out, "user_config_masked") {
 		t.Fatalf("user-config show --json missing user_config_masked:\n%s", out)
 	}
-	code, out, errOut = runCLI(t, nil, "user-config", "show", "--home", home)
+	code, out, errOut = runCLIWithEnv(t, nil, env, "user-config", "show", "--home", home)
 	if code != 0 || !strings.Contains(out, "user_config_masked") {
 		t.Fatalf("user-config show table missing user_config_masked (%d): out=%s err=%s", code, out, errOut)
 	}
 
 	// 2. doctor (valid shared config with localMissing && !userConfigLoaded)
-	code, out, errOut = runCLI(t, nil, "doctor", repo, "--home", home, "--allow-missing-specialists", "--json")
+	code, out, errOut = runCLIWithEnv(t, nil, env, "doctor", repo, "--home", home, "--allow-missing-specialists", "--json")
 	if !strings.Contains(out, "user_config_masked") {
 		t.Fatalf("doctor (valid config) missing user_config_masked (%d): out=%s err=%s", code, out, errOut)
 	}
@@ -1468,7 +1470,7 @@ func TestSkillsMatchUserConfigMaskedEnvCLI(t *testing.T) {
 		{"skills", "blueprints", "--presets", "--repo", repo, "--cache-dir", cacheDir, "--home", home, "--json"},
 		{"skills", "blueprints", "--presets", "--repo", repo, "--cache-dir", cacheDir, "--home", home},
 	} {
-		code, out, errOut = runCLI(t, nil, args...)
+		code, out, errOut = runCLIWithEnv(t, nil, env, args...)
 		if code != 0 {
 			t.Fatalf("%v failed (%d): out=%s err=%s", args, code, out, errOut)
 		}
@@ -1481,7 +1483,7 @@ func TestSkillsMatchUserConfigMaskedEnvCLI(t *testing.T) {
 		{"skills", "match", "--from-diff", "--base", "main", "--repo", repo, "--cache-dir", cacheDir, "--home", home},
 		{"skills", "match", "--preset", "arena", "--repo", repo, "--cache-dir", cacheDir, "--home", home},
 	} {
-		code, out, errOut = runCLI(t, nil, args...)
+		code, out, errOut = runCLIWithEnv(t, nil, env, args...)
 		if code != 0 && code != cli.ExitCodePauseRequired {
 			t.Fatalf("%v failed (%d): out=%s err=%s", args, code, out, errOut)
 		}
@@ -1495,7 +1497,7 @@ func TestSkillsMatchUserConfigMaskedEnvCLI(t *testing.T) {
 
 	// 4. sweep-prep suppresses "specialists.tier_map is not configured" hint
 	outMD := filepath.Join(t.TempDir(), "sweep.md")
-	code, out, errOut = runCLI(t, nil, "sweep-prep", repo, "--base", "main", "--home", home, "--skip-checks", "--out", outMD, "--json")
+	code, out, errOut = runCLIWithEnv(t, nil, env, "sweep-prep", repo, "--base", "main", "--home", home, "--skip-checks", "--out", outMD, "--json")
 	if code != 0 && code != cli.ExitCodePauseRequired {
 		t.Fatalf("sweep-prep failed (%d): out=%s err=%s", code, out, errOut)
 	}
@@ -1513,7 +1515,7 @@ func TestSkillsMatchUserConfigMaskedEnvCLI(t *testing.T) {
 
 	// 5. doctor (broken shared config fallback)
 	writeFixtureFile(t, repo, ".maldrek.toml", "[maldrek\nbroken = true\n")
-	code, out, errOut = runCLI(t, nil, "doctor", repo, "--home", home, "--allow-missing-specialists", "--json")
+	code, out, errOut = runCLIWithEnv(t, nil, env, "doctor", repo, "--home", home, "--allow-missing-specialists", "--json")
 	if !strings.Contains(out, "user_config_masked") {
 		t.Fatalf("doctor (broken config fallback) missing user_config_masked (%d): out=%s err=%s", code, out, errOut)
 	}

@@ -1074,8 +1074,8 @@ func TestSweepSyncOffMultiHarnessSpecAndS8BHelpCLI(t *testing.T) {
 }
 
 // L1-F2: MALDREK_HARNESS=claude scopes architect floor checks to claude despite antigravity override.
-// Serial because it mutates MALDREK_HARNESS via t.Setenv.
 func TestMultiHarnessSpecFloorIsolationEnvCLI(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
@@ -1119,9 +1119,17 @@ func TestMultiHarnessSpecFloorIsolationEnvCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	runWithEnv := func(env map[string]string, args ...string) (int, string, string) {
+		t.Helper()
+		var outBuf, errBuf bytes.Buffer
+		app := NewApp(&outBuf, &errBuf)
+		app.Env = env
+		return app.Execute(args), outBuf.String(), errBuf.String()
+	}
+
 	// Under antigravity, lowered domain floor allows standard/medium.
-	t.Setenv("MALDREK_HARNESS", "antigravity")
-	code, out, errOut := runCLIForWorkflowTest(t, "spec", "save", repo, "--home", home, "--file", specFile, "--model-tier", "standard", "--effort", "medium", "--json")
+	agEnv := map[string]string{"MALDREK_HARNESS": "antigravity"}
+	code, out, errOut := runWithEnv(agEnv, "spec", "save", repo, "--home", home, "--file", specFile, "--model-tier", "standard", "--effort", "medium", "--json")
 	if code != 0 {
 		t.Fatalf("antigravity spec save standard/medium failed (%d): out=%s err=%s", code, out, errOut)
 	}
@@ -1141,12 +1149,12 @@ func TestMultiHarnessSpecFloorIsolationEnvCLI(t *testing.T) {
 
 	// Under claude, claude's flagship/high floor rejects standard/medium on both save and validate
 	// even with the stale antigravity entry in spawn_log.json.
-	t.Setenv("MALDREK_HARNESS", "claude")
-	code, out, _ = runCLIForWorkflowTest(t, "spec", "save", repo, "--home", home, "--file", specFile, "--model-tier", "standard", "--effort", "medium", "--json")
+	claudeEnv := map[string]string{"MALDREK_HARNESS": "claude"}
+	code, out, _ = runWithEnv(claudeEnv, "spec", "save", repo, "--home", home, "--file", specFile, "--model-tier", "standard", "--effort", "medium", "--json")
 	if code == 0 || !strings.Contains(out, "standard") {
 		t.Fatalf("claude spec save standard/medium expected floor failure, got code=%d out=%s", code, out)
 	}
-	code, out, _ = runCLIForWorkflowTest(t, "spec", "validate", repo, "--home", home, "--json")
+	code, out, _ = runWithEnv(claudeEnv, "spec", "validate", repo, "--home", home, "--json")
 	if code == 0 || !strings.Contains(out, "standard") {
 		t.Fatalf("claude spec validate saved standard/medium spec expected floor failure, got code=%d out=%s", code, out)
 	}

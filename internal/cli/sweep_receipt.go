@@ -32,7 +32,7 @@ func (a *App) resolveOptionalRepoAndHome(
 	if err != nil {
 		return "", "", err
 	}
-	homeDir, repo, err = resolveHomeAndRepoFromArg(repoArg, common.home)
+	homeDir, repo, err = a.resolveHomeAndRepoFromArg(repoArg, common.home)
 	if err != nil {
 		return "", "", a.emitError(cmdName, err, common.asJSON)
 	}
@@ -96,13 +96,14 @@ func (a *App) newSweepStampCommand() *cobra.Command {
 				SiblingsChecked:   siblingsChecked,
 				SiblingScopeNote:  siblingScopeNoteFlag,
 				HomeDir:           homeDir,
+				Env:               a.envMap(),
 			})
 			if err != nil {
 				return a.emitError("sweep-stamp", err, common.asJSON)
 			}
 
 			if strings.EqualFold(strings.TrimSpace(passFlag), sweepreceipt.PassTriage) && findingsFlag > 0 && res.Mode != config.ModeExcluded {
-				wfCfg, cfgErr := config.Load(cmd.Context(), repo, config.LoadOptions{HomeDir: homeDir})
+				wfCfg, cfgErr := config.Load(cmd.Context(), repo, a.loadOpts(homeDir))
 				if cfgErr != nil {
 					return a.emitError("sweep-stamp", cfgErr, common.asJSON)
 				}
@@ -121,7 +122,7 @@ func (a *App) newSweepStampCommand() *cobra.Command {
 						res.NonExemptTreeHash,
 						findingsFlag,
 						architectRequiredFlag,
-						config.ResolveOptions{HomeDir: homeDir},
+						a.resolveOpts(homeDir),
 						nil,
 					); syncErr != nil {
 						return a.emitError("sweep-stamp", syncErr, common.asJSON)
@@ -146,7 +147,7 @@ func (a *App) newSweepStampCommand() *cobra.Command {
 					ofc := findingsFlag
 					hints.OpenFindingsCount = &ofc
 				}
-				syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hints)
+				a.syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hints)
 			}
 
 			if common.asJSON {
@@ -210,13 +211,14 @@ func (a *App) newSweepVerifyCommand() *cobra.Command {
 				BaseRef: baseFlag,
 				HeadRef: headFlag,
 				HomeDir: homeDir,
+				Env:     a.envMap(),
 			})
 			if err != nil {
 				return a.emitError("sweep-verify", err, common.asJSON)
 			}
 
 			if res.OK && res.Mode != config.ModeExcluded && strings.TrimSpace(headFlag) == "" {
-				wfCfg, cfgErr := config.Load(cmd.Context(), repo, config.LoadOptions{HomeDir: homeDir})
+				wfCfg, cfgErr := config.Load(cmd.Context(), repo, a.loadOpts(homeDir))
 				if cfgErr != nil {
 					return a.emitError("sweep-verify", cfgErr, common.asJSON)
 				}
@@ -234,7 +236,7 @@ func (a *App) newSweepVerifyCommand() *cobra.Command {
 						res.HeadSHA,
 						res.NonExemptTreeHash,
 						res.ZeroChangeExit,
-						config.ResolveOptions{HomeDir: homeDir},
+						a.resolveOpts(homeDir),
 						nil,
 					); syncErr != nil {
 						return a.emitError("sweep-verify", syncErr, common.asJSON)
@@ -244,7 +246,7 @@ func (a *App) newSweepVerifyCommand() *cobra.Command {
 				if res.ZeroChangeExit {
 					receiptStatus = hooks.ReceiptStatusZeroChange
 				}
-				syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hooks.CoordinatorSnapshotHints{
+				a.syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hooks.CoordinatorSnapshotHints{
 					BaseRef:           firstNonEmptyTrimmedString(baseFlag, res.BaseRef),
 					NonExemptTreeHash: res.NonExemptTreeHash,
 					ReceiptStatus:     receiptStatus,

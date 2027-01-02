@@ -61,14 +61,12 @@ func validateCheckTestsFlags(docReadersOnly, noDocReaderCheck, scaffold, writeFl
 	return nil
 }
 
-func resolveCheckTestsWriteConfig(cmd *cobra.Command, repo, homeFlag string) (*config.Config, error) {
-	homeDir, err := resolveHomeFlag(homeFlag)
+func (a *App) resolveCheckTestsWriteConfig(cmd *cobra.Command, repo, homeFlag string) (*config.Config, error) {
+	homeDir, err := a.resolveHomeFlag(homeFlag)
 	if err != nil {
 		return nil, err
 	}
-	resolvedCfg, err := config.ResolveWithSources(cmd.Context(), repo, config.LoadOptions{
-		HomeDir: homeDir,
-	})
+	resolvedCfg, err := config.ResolveWithSources(cmd.Context(), repo, a.loadOpts(homeDir))
 	if err != nil {
 		return nil, err
 	}
@@ -222,14 +220,14 @@ func (a *App) newCheckTestsCommand() *cobra.Command {
 				return a.emitError("check-tests", err, asJSON)
 			}
 
-			repo, err := resolveRepoRoot(args)
+			repo, err := a.resolveRepoRoot(args)
 			if err != nil {
 				return a.emitError("check-tests", err, asJSON)
 			}
 
 			var writeCfg *config.Config
 			if writeFlag {
-				writeCfg, err = resolveCheckTestsWriteConfig(cmd, repo, homeFlag)
+				writeCfg, err = a.resolveCheckTestsWriteConfig(cmd, repo, homeFlag)
 				if err != nil {
 					return a.emitError("check-tests", err, asJSON)
 				}
@@ -271,6 +269,7 @@ func (a *App) newCheckTestsCommand() *cobra.Command {
 				cfg, cfgErr := config.Load(cmd.Context(), repo, config.LoadOptions{
 					DisableLocal: true,
 					DisableUser:  true,
+					Env:          a.envMap(),
 				})
 				if cfgErr != nil {
 					return a.emitError("check-tests", cfgErr, asJSON)
@@ -365,8 +364,8 @@ func (a *App) newCheckTestsCommand() *cobra.Command {
 				if writeCfg.EffectiveProtectedFilesMode() == "enforce" {
 					protectedFiles = writeCfg.Bar.ProtectedFiles
 					if _, branch := sweepreceipt.ResolveCurrentBranchPureFS(repo); branch != "" {
-						homeDir, _ := resolveHomeFlag(homeFlag)
-						if approval, found, aerr := sweepreceipt.ReadBranchProtectedApproval(repo, writeCfg.Mode, branch, config.ResolveOptions{HomeDir: homeDir}); aerr != nil {
+						homeDir, _ := a.resolveHomeFlag(homeFlag)
+						if approval, found, aerr := sweepreceipt.ReadBranchProtectedApproval(repo, writeCfg.Mode, branch, a.resolveOpts(homeDir)); aerr != nil {
 							branchApprovalErr = aerr
 						} else if found && approval != nil {
 							protectedFiles = nil

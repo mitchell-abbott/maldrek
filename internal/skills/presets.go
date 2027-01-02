@@ -1303,7 +1303,7 @@ func ListBlueprints(ctx context.Context, opts ListBlueprintsOptions) (Blueprints
 		)
 	}
 
-	root, resolvedHome, err := resolveSkillsRepoAndHomeDirs(opts.RepoRoot, opts.HomeDir, true)
+	root, resolvedHome, err := resolveSkillsRepoAndHomeDirs(opts.RepoRoot, opts.HomeDir, true, opts.Env, opts.Platform)
 	if err != nil {
 		return BlueprintsListResult{}, err
 	}
@@ -1338,7 +1338,10 @@ func ListBlueprints(ctx context.Context, opts ListBlueprintsOptions) (Blueprints
 		return BlueprintsListResult{}, err
 	}
 
-	pkt, err := InspectRepoContext(ctx, root, cfg, TailorContextOptions{})
+	pkt, err := InspectRepoContext(ctx, root, cfg, TailorContextOptions{
+		Env:      opts.Env,
+		Platform: opts.Platform,
+	})
 	if err != nil {
 		return BlueprintsListResult{}, err
 	}
@@ -1689,7 +1692,7 @@ func MatchSkillsForPresetOrDomains(
 		return PresetMatchResult{}, newSkillsError("at least one of --preset or --domain must be specified")
 	}
 
-	root, resolvedHome, err := resolveSkillsRepoAndHomeDirs(repoRoot, opts.HomeDir, true)
+	root, resolvedHome, err := resolveSkillsRepoAndHomeDirs(repoRoot, opts.HomeDir, true, opts.Env, opts.Platform)
 	if err != nil {
 		return PresetMatchResult{}, err
 	}
@@ -1722,7 +1725,10 @@ func MatchSkillsForPresetOrDomains(
 		return PresetMatchResult{}, err
 	}
 
-	pkt, err := InspectRepoContext(ctx, root, cfg, TailorContextOptions{})
+	pkt, err := InspectRepoContext(ctx, root, cfg, TailorContextOptions{
+		Env:      opts.Env,
+		Platform: opts.Platform,
+	})
 	if err != nil {
 		return PresetMatchResult{}, err
 	}

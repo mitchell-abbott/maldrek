@@ -142,11 +142,16 @@ func IsLegacyInvocation(argv0 string) bool {
 }
 
 func resolveLegacyHomeDir(opts LegacyHealOptions) string {
-	if home, err := config.ResolveOptionalHomeDir(opts.HomeDir); err == nil && strings.TrimSpace(home) != "" {
+	if home, err := config.ResolveOptionalHomeDirWithEnv(opts.HomeDir, opts.Env, opts.Platform); err == nil && strings.TrimSpace(home) != "" {
 		return home
 	}
 	if strings.TrimSpace(opts.HomeDir) != "" {
 		return opts.HomeDir
+	}
+	if opts.Env != nil {
+		if h := config.LookupEnvHome(opts.Env, opts.Platform); h != "" {
+			return h
+		}
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		return home
@@ -1285,11 +1290,11 @@ func resolveGitHooksDirPureFS(repoRoot string) string {
 	return ""
 }
 
-func resolveGitHooksDirWithFallback(ctx context.Context, repoRoot string) string {
+func resolveGitHooksDirWithFallback(ctx context.Context, repoRoot string, env map[string]string, platform string) string {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if _, resolved, err := resolveGitHooksDir(ctx, repoRoot); err == nil && strings.TrimSpace(resolved) != "" {
+	if _, resolved, err := resolveGitHooksDir(ctx, repoRoot, env, platform); err == nil && strings.TrimSpace(resolved) != "" {
 		return resolved
 	}
 	return resolveGitHooksDirPureFS(repoRoot)
@@ -1334,7 +1339,7 @@ func HasLegacyGitHooksWithContext(ctx context.Context, repoRoot string) ([]strin
 	if strings.TrimSpace(repoRoot) == "" {
 		return []string{}, false
 	}
-	hooksDir := resolveGitHooksDirWithFallback(ctx, repoRoot)
+	hooksDir := resolveGitHooksDirWithFallback(ctx, repoRoot, nil, "")
 	if hooksDir == "" {
 		return []string{}, false
 	}
@@ -1379,7 +1384,7 @@ func healLegacyRepoGitHooksWithCheck(ctx context.Context, repoRoot string, check
 	}); err == nil && cfg != nil && cfg.Mode == config.ModeExcluded {
 		return
 	}
-	hooksDir := resolveGitHooksDirWithFallback(ctx, repoRoot)
+	hooksDir := resolveGitHooksDirWithFallback(ctx, repoRoot, opts.Env, opts.Platform)
 	if hooksDir == "" {
 		return
 	}
@@ -1449,7 +1454,7 @@ func InspectLegacyRepoHarnessHooks(repoRoot string) []string {
 	if strings.TrimSpace(repoRoot) == "" {
 		return []string{}
 	}
-	resolvedRoot, err := resolveHookRepoRoot(repoRoot)
+	resolvedRoot, err := resolveHookRepoRoot(repoRoot, nil, "")
 	if err != nil {
 		return []string{}
 	}
@@ -1546,7 +1551,7 @@ func MigrateAndRefreshRepoHarnessHooks(
 	if cfg != nil && cfg.Mode == config.ModeExcluded {
 		return actions, warnings
 	}
-	resolvedRoot, err := resolveHookRepoRoot(repoRoot)
+	resolvedRoot, err := resolveHookRepoRoot(repoRoot, nil, "")
 	if err != nil {
 		warnings = append(warnings, fmt.Sprintf("unable to resolve repo root for harness hook migration: %s", prescreens.RedactSecretsInText(err.Error())))
 		return actions, warnings

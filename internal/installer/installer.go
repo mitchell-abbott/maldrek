@@ -322,15 +322,25 @@ func IsKitRoot(candidate string) bool {
 //  2. Explicit start directory and its ancestors
 //  3. Current executable directory and its ancestors
 func FindKitRoot(start string, lookupEnv func(string) string) (string, error) {
+	callerLookup := lookupEnv
 	if lookupEnv == nil {
 		lookupEnv = os.Getenv
+	}
+	var envMap map[string]string
+	if callerLookup != nil {
+		envMap = map[string]string{
+			"HOME":        callerLookup("HOME"),
+			"USERPROFILE": callerLookup("USERPROFILE"),
+			"HOMEDRIVE":   callerLookup("HOMEDRIVE"),
+			"HOMEPATH":    callerLookup("HOMEPATH"),
+		}
 	}
 	candidates := make([]string, 0, 8)
 	addCandidate := func(raw string, withParents bool) error {
 		if raw == "" {
 			return nil
 		}
-		expanded, err := config.ExpandUser(raw)
+		expanded, err := config.ExpandUserWithEnv(raw, envMap, "")
 		if err != nil {
 			return err
 		}
@@ -393,8 +403,8 @@ func FindKitRoot(start string, lookupEnv func(string) string) (string, error) {
 	)
 }
 
-func resolveRepoRoot(raw string) (string, error) {
-	expanded, err := config.ExpandUser(raw)
+func resolveRepoRootWithEnv(raw string, env map[string]string, platform string) (string, error) {
+	expanded, err := config.ExpandUserWithEnv(raw, env, platform)
 	if err != nil {
 		return "", &config.ConfigError{
 			Msg: fmt.Sprintf("unable to resolve repository root %s: %s", prescreens.RedactSecretsInText(raw), prescreens.RedactSecretsInText(err.Error())),
@@ -409,6 +419,10 @@ func resolveRepoRoot(raw string) (string, error) {
 		}
 	}
 	return resolved, nil
+}
+
+func resolveRepoRoot(raw string) (string, error) {
+	return resolveRepoRootWithEnv(raw, nil, "")
 }
 
 func dirExists(p string) (bool, error) {

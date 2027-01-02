@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -61,6 +63,52 @@ func runCLI(t *testing.T, app *cli.App, args ...string) (int, string, string) {
 		app.Stderr = &stderr
 	}
 	code := app.Execute(args)
+	return code, stdout.String(), stderr.String()
+}
+
+func isolatedCLIEnv(t *testing.T, home string) map[string]string {
+	t.Helper()
+	xdgCfg := filepath.Join(home, ".config")
+	localData := filepath.Join(home, ".local")
+	xdgCache := filepath.Join(home, ".cache")
+	xdgState := filepath.Join(home, ".local", "state")
+	for _, d := range []string{xdgCfg, localData, xdgCache, xdgState} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return map[string]string{
+		"HOME":            home,
+		"USERPROFILE":     home,
+		"XDG_CONFIG_HOME": xdgCfg,
+		"APPDATA":         xdgCfg,
+		"LOCALAPPDATA":    localData,
+		"XDG_CACHE_HOME":  xdgCache,
+		"XDG_STATE_HOME":  xdgState,
+	}
+}
+
+func runCLIWithEnv(t *testing.T, stdin io.Reader, env map[string]string, args ...string) (int, string, string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	app := cli.NewApp(&stdout, &stderr)
+	app.Env = env
+	if stdin != nil {
+		app.Stdin = stdin
+	}
+	app.UpdateChecker = func(context.Context, *config.Config, doctor.DoctorOptions) (checks.CheckResult, bool) {
+		return checks.CheckResult{}, false
+	}
+	code := app.Execute(args)
+	return code, stdout.String(), stderr.String()
+}
+
+func runCLIWithProgramEnv(t *testing.T, argv0 string, env map[string]string, args ...string) (int, string, string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	app := cli.NewApp(&stdout, &stderr)
+	app.Env = env
+	code := app.RunWithProgram(argv0, args)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -1994,16 +2042,14 @@ func TestCLITwoPassANSIBiDiErrorRedaction(t *testing.T) {
 }
 
 func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
-	t.Run("RunWithProgram_stewardkit_heals_silently_and_preserves_json_stdout", func(t *testing.T) {
-		home := t.TempDir()
-		t.Setenv("HOME", home)
-		t.Setenv("USERPROFILE", home)
-		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-		t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
-		t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
-		t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+	t.Parallel()
 
-		legacyCfg, err := config.LegacyUserConfigPath(config.ResolveOptions{HomeDir: home})
+	t.Run("RunWithProgram_stewardkit_heals_silently_and_preserves_json_stdout", func(t *testing.T) {
+		t.Parallel()
+		home := t.TempDir()
+		env := isolatedCLIEnv(t, home)
+
+		legacyCfg, err := config.LegacyUserConfigPath(config.ResolveOptions{HomeDir: home, Env: env})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2015,14 +2061,14 @@ func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
 		}
 
 		// Help / version / dry-run must skip auto-heal.
-		var out, errBuf bytes.Buffer
-		if code := cli.RunWithProgram("stewardkit", []string{"--version"}, &out, &errBuf); code != 0 {
-			t.Fatalf("--version exit = %d, err = %s", code, errBuf.String())
+		code, out, errStr := runCLIWithProgramEnv(t, "stewardkit", env, "--version")
+		if code != 0 {
+			t.Fatalf("--version exit = %d, err = %s", code, errStr)
 		}
-		if !strings.HasPrefix(out.String(), "maldrek ") {
-			t.Fatalf("--version stdout = %q, want prefix 'maldrek '", out.String())
+		if !strings.HasPrefix(out, "maldrek ") {
+			t.Fatalf("--version stdout = %q, want prefix 'maldrek '", out)
 		}
-		targetCfg, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home})
+		targetCfg, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home, Env: env})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2042,15 +2088,13 @@ func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
 		}
 
 		// Normal --json invocation via legacy binary name silently heals and emits clean JSON.
-		out.Reset()
-		errBuf.Reset()
-		code := cli.RunWithProgram("stewardkit", []string{"config", repo, "--home", home, "--json"}, &out, &errBuf)
+		code, out, errStr = runCLIWithProgramEnv(t, "stewardkit", env, "config", repo, "--home", home, "--json")
 		if code != 0 {
-			t.Fatalf("config via legacy argv0 exit = %d, out=%s, err=%s", code, out.String(), errBuf.String())
+			t.Fatalf("config via legacy argv0 exit = %d, out=%s, err=%s", code, out, errStr)
 		}
 		var payload map[string]any
-		if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
-			t.Fatalf("stdout was not clean JSON: %v\nstdout=%s", err, out.String())
+		if err := json.Unmarshal([]byte(out), &payload); err != nil {
+			t.Fatalf("stdout was not clean JSON: %v\nstdout=%s", err, out)
 		}
 		if _, err := os.Stat(targetCfg); err != nil {
 			t.Fatalf("expected legacy auto-heal to create %s: %v", targetCfg, err)
@@ -2065,15 +2109,11 @@ func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
 	})
 
 	t.Run("install_global_heals_legacy_before_installing", func(t *testing.T) {
+		t.Parallel()
 		home := t.TempDir()
-		t.Setenv("HOME", home)
-		t.Setenv("USERPROFILE", home)
-		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-		t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
-		t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
-		t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+		env := isolatedCLIEnv(t, home)
 
-		legacyCfg, err := config.LegacyUserConfigPath(config.ResolveOptions{HomeDir: home})
+		legacyCfg, err := config.LegacyUserConfigPath(config.ResolveOptions{HomeDir: home, Env: env})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2084,7 +2124,7 @@ func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		code, out, errOut := runCLI(t, nil, "install-global", "--home", home, "--harnesses", "claude", "--json")
+		code, out, errOut := runCLIWithEnv(t, nil, env, "install-global", "--home", home, "--harnesses", "claude", "--json")
 		if code != 0 {
 			t.Fatalf("install-global exit = %d, out=%s, err=%s", code, out, errOut)
 		}
@@ -2113,6 +2153,9 @@ func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
 	})
 
 	t.Run("sync_migrates_legacy_repo_config_and_reports_legacy_migrations", func(t *testing.T) {
+		t.Parallel()
+		home := t.TempDir()
+		env := isolatedCLIEnv(t, home)
 		repo := t.TempDir()
 		legacyRepoCfg := filepath.Join(repo, ".stewardkit.toml")
 		content := "[stewardkit]\nprofile = \"light\"\n\n[stewardkit.docs]\nintent = \"docs/intent.md\"\n"
@@ -2120,7 +2163,7 @@ func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		code, out, errOut := runCLI(t, nil, "sync", repo, "--json")
+		code, out, errOut := runCLIWithEnv(t, nil, env, "sync", repo, "--json")
 		if code != 0 {
 			t.Fatalf("sync exit = %d, out=%s, err=%s", code, out, errOut)
 		}
@@ -2146,56 +2189,16 @@ func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
 		}
 	})
 
-	t.Run("legacy_invocation_fast_path_skips_git_subprocess_when_already_healed", func(t *testing.T) {
-		home := t.TempDir()
-		repo := t.TempDir()
-		t.Setenv("HOME", home)
-		t.Setenv("USERPROFILE", home)
-		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-		t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
-		t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
-		t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
-
-		hooksDir := filepath.Join(repo, ".git", "hooks")
-		if err := os.MkdirAll(hooksDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		preCommit := filepath.Join(hooksDir, "pre-commit")
-		if err := os.WriteFile(preCommit, []byte("#!/bin/sh\n# maldrek-managed-hook: pre-commit\nexit 0\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(repo, ".maldrek.toml"), []byte("[maldrek]\nprofile = \"light\"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-
-		// Force PATH empty so any git subprocess spawn would fail.
-		t.Setenv("PATH", "")
-		t.Chdir(repo)
-
-		var stdout, stderr bytes.Buffer
-		code := cli.RunWithProgram("stewardkit", []string{"hooks", "guard", "--event", "PreToolUse"}, &stdout, &stderr)
-		if code != 0 {
-			t.Fatalf("expected exit 0 on already-healed legacy invocation with empty PATH, got %d (out=%s err=%s)", code, stdout.String(), stderr.String())
-		}
-		if strings.Contains(stderr.String(), "legacy-heal") {
-			t.Fatalf("unexpected legacy-heal warning on already-healed machine: %s", stderr.String())
-		}
-	})
-
 	t.Run("legacy_invocation_skips_heal_for_uninstall_and_dry_run_flags", func(t *testing.T) {
+		t.Parallel()
 		home := t.TempDir()
-		t.Setenv("HOME", home)
-		t.Setenv("USERPROFILE", home)
-		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-		t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
-		t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
-		t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+		env := isolatedCLIEnv(t, home)
 
-		legacyCfg, err := config.LegacyUserConfigPath(config.ResolveOptions{HomeDir: home})
+		legacyCfg, err := config.LegacyUserConfigPath(config.ResolveOptions{HomeDir: home, Env: env})
 		if err != nil {
 			t.Fatal(err)
 		}
-		targetCfg, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home})
+		targetCfg, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home, Env: env})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2215,8 +2218,7 @@ func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
 			{"--home", home, "completion", "bash"},
 		}
 		for _, args := range cases {
-			var stdout, stderr bytes.Buffer
-			_ = cli.RunWithProgram("stewardkit", args, &stdout, &stderr)
+			_, _, _ = runCLIWithProgramEnv(t, "stewardkit", env, args...)
 			if _, err := os.Stat(targetCfg); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("args %v unexpectedly triggered legacy auto-heal creating %s (err=%v)", args, targetCfg, err)
 			}
@@ -2226,50 +2228,11 @@ func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
 		}
 	})
 
-	t.Run("install_global_home_flag_does_not_touch_ambient_cwd_git_hooks", func(t *testing.T) {
-		sandboxHome := t.TempDir()
-		ambientRepo := t.TempDir()
-		t.Setenv("HOME", sandboxHome)
-		t.Setenv("USERPROFILE", sandboxHome)
-		t.Setenv("XDG_CONFIG_HOME", filepath.Join(sandboxHome, ".config"))
-		t.Setenv("XDG_STATE_HOME", filepath.Join(sandboxHome, ".local", "state"))
-		t.Setenv("APPDATA", filepath.Join(sandboxHome, "AppData", "Roaming"))
-		t.Setenv("LOCALAPPDATA", filepath.Join(sandboxHome, "AppData", "Local"))
-
-		hooksDir := filepath.Join(ambientRepo, ".git", "hooks")
-		if err := os.MkdirAll(hooksDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		preCommit := filepath.Join(hooksDir, "pre-commit")
-		legacyHook := "#!/bin/sh\n# stewardkit-managed-hook: pre-commit\nexit 0\n"
-		if err := os.WriteFile(preCommit, []byte(legacyHook), 0o755); err != nil {
-			t.Fatal(err)
-		}
-
-		t.Chdir(ambientRepo)
-		code, out, errOut := runCLI(t, nil, "install-global", "--home", sandboxHome, "--harnesses", "claude", "--json")
-		if code != 0 {
-			t.Fatalf("install-global exit = %d, out=%s, err=%s", code, out, errOut)
-		}
-
-		gotHook, err := os.ReadFile(preCommit)
-		if err != nil {
-			t.Fatalf("read ambient pre-commit hook: %v", err)
-		}
-		if string(gotHook) != legacyHook {
-			t.Fatalf("install-global --home modified ambient CWD .git/hooks/pre-commit:\ngot:  %q\nwant: %q", string(gotHook), legacyHook)
-		}
-	})
-
 	t.Run("check_tests_and_hooks_allow_once_recognize_legacy_stewardkit_toml", func(t *testing.T) {
+		t.Parallel()
 		repo := t.TempDir()
 		home := t.TempDir()
-		t.Setenv("HOME", home)
-		t.Setenv("USERPROFILE", home)
-		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-		t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
-		t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
-		t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+		env := isolatedCLIEnv(t, home)
 
 		legacyCfg := "[stewardkit]\nprofile = \"light\"\n\n[stewardkit.docs]\ntests = \"docs/tests.md\"\n\n[stewardkit.tests]\nroots = [\"pkg\"]\n"
 		if err := os.WriteFile(filepath.Join(repo, ".stewardkit.toml"), []byte(legacyCfg), 0o644); err != nil {
@@ -2288,12 +2251,12 @@ func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		code, out, errOut := runCLI(t, nil, "check-tests", repo, "--json")
+		code, out, errOut := runCLIWithEnv(t, nil, env, "check-tests", repo, "--json")
 		if code != 0 {
 			t.Fatalf("check-tests on .stewardkit.toml repo exit = %d, out=%s, err=%s", code, out, errOut)
 		}
 
-		code, out, errOut = runCLI(t, nil, "hooks", "allow-once", "--repo", repo, "--action", "lead-edit", "--reason", "legacy config test")
+		code, out, errOut = runCLIWithEnv(t, nil, env, "hooks", "allow-once", "--repo", repo, "--action", "lead-edit", "--reason", "legacy config test")
 		if code != 0 {
 			t.Fatalf("hooks allow-once on .stewardkit.toml repo exit = %d, out=%s, err=%s", code, out, errOut)
 		}
@@ -2303,9 +2266,308 @@ func TestLegacyInvocationAutoHealAndInstallGlobalAndSyncCLI(t *testing.T) {
 	})
 }
 
-func writeSeededUpdateCache(t *testing.T, home string, rec hygiene.UpdateCacheRecord) string {
+func TestLegacyInvocationCWDAndEmptyPATHFastPaths(t *testing.T) {
+	t.Run("legacy_invocation_fast_path_skips_git_subprocess_when_already_healed", func(t *testing.T) {
+		home := t.TempDir()
+		repo := t.TempDir()
+		env := isolatedCLIEnv(t, home)
+		env["PATH"] = ""
+
+		hooksDir := filepath.Join(repo, ".git", "hooks")
+		if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		preCommit := filepath.Join(hooksDir, "pre-commit")
+		if err := os.WriteFile(preCommit, []byte("#!/bin/sh\n# maldrek-managed-hook: pre-commit\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, ".maldrek.toml"), []byte("[maldrek]\nprofile = \"light\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// Force process PATH empty so any git subprocess spawn would fail.
+		t.Setenv("PATH", "")
+		t.Chdir(repo)
+
+		code, out, errOut := runCLIWithProgramEnv(t, "stewardkit", env, "hooks", "guard", "--event", "PreToolUse")
+		if code != 0 {
+			t.Fatalf("expected exit 0 on already-healed legacy invocation with empty PATH, got %d (out=%s err=%s)", code, out, errOut)
+		}
+		if strings.Contains(errOut, "legacy-heal") {
+			t.Fatalf("unexpected legacy-heal warning on already-healed machine: %s", errOut)
+		}
+	})
+
+	t.Run("install_global_home_flag_does_not_touch_ambient_cwd_git_hooks", func(t *testing.T) {
+		sandboxHome := t.TempDir()
+		ambientRepo := t.TempDir()
+		env := isolatedCLIEnv(t, sandboxHome)
+
+		hooksDir := filepath.Join(ambientRepo, ".git", "hooks")
+		if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		preCommit := filepath.Join(hooksDir, "pre-commit")
+		legacyHook := "#!/bin/sh\n# stewardkit-managed-hook: pre-commit\nexit 0\n"
+		if err := os.WriteFile(preCommit, []byte(legacyHook), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		t.Chdir(ambientRepo)
+		code, out, errOut := runCLIWithEnv(t, nil, env, "install-global", "--home", sandboxHome, "--harnesses", "claude", "--json")
+		if code != 0 {
+			t.Fatalf("install-global exit = %d, out=%s, err=%s", code, out, errOut)
+		}
+
+		gotHook, err := os.ReadFile(preCommit)
+		if err != nil {
+			t.Fatalf("read ambient pre-commit hook: %v", err)
+		}
+		if string(gotHook) != legacyHook {
+			t.Fatalf("install-global --home modified ambient CWD .git/hooks/pre-commit:\ngot:  %q\nwant: %q", string(gotHook), legacyHook)
+		}
+	})
+}
+
+func TestAppEnvInjectionHermeticIsolation(t *testing.T) {
+	t.Parallel()
+	ambientHome := filepath.Join(t.TempDir(), "ambient-env-sentinel")
+	ambientEnv := isolatedCLIEnv(t, ambientHome)
+	sandboxHome := filepath.Join(t.TempDir(), "sandbox-env-sentinel")
+	if err := os.MkdirAll(sandboxHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	globalRepo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(globalRepo, "go.mod"), []byte("module example.com/appenv\n\ngo 1.26.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ambUC, err := config.UserConfigPath(config.ResolveOptions{HomeDir: ambientHome, Env: ambientEnv})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ambOpts := config.DefaultUserConfigInitOptions()
+	ambOpts.ExcludePaths = []string{globalRepo}
+	ambOpts.Force = true
+	if _, err := config.WriteUserConfig(ambUC, ambOpts); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without --home, injected ambientEnv excludes globalRepo.
+	code, out, errOut := runCLIWithEnv(t, nil, ambientEnv, "config", globalRepo, "--json")
+	if code != 0 {
+		t.Fatalf("config with ambientEnv exit=%d out=%s err=%s", code, out, errOut)
+	}
+	if !strings.Contains(out, `"mode": "excluded"`) {
+		t.Fatalf("expected injected ambientEnv to resolve mode=excluded, got:\n%s", out)
+	}
+
+	// With --home sandboxHome, App.Env isolates away ambientEnv's HOME and XDG_* paths.
+	code, out, errOut = runCLIWithEnv(t, nil, ambientEnv, "config", globalRepo, "--home", sandboxHome, "--json")
+	if code != 0 {
+		t.Fatalf("config with --home sandboxHome exit=%d out=%s err=%s", code, out, errOut)
+	}
+	if !strings.Contains(out, `"mode": "global"`) {
+		t.Fatalf("expected --home sandboxHome to isolate away ambientEnv excluded config, got:\n%s", out)
+	}
+
+	// install-global --no-hooks dedup honors config.LookupEnvHome(App.Env) without --home.
+	dedupHome := filepath.Join(t.TempDir(), "dedup-env-sentinel")
+	dedupEnv := isolatedCLIEnv(t, dedupHome)
+	dupHooks := `{"maldrek-guard":{"PreToolUse":[{"matcher":"run_command","hooks":[{"command":"maldrek hooks guard"}]}]}}`
+	dedupHooksPath := filepath.Join(dedupHome, ".gemini", "config", "hooks.json")
+	if err := os.MkdirAll(filepath.Dir(dedupHooksPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dedupHooksPath, []byte(dupHooks), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ambHooksPath := filepath.Join(ambientHome, ".gemini", "config", "hooks.json")
+	if err := os.MkdirAll(filepath.Dir(ambHooksPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ambHooksPath, []byte(dupHooks), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = runCLIWithEnv(t, nil, dedupEnv, "install-global", "--harnesses", "antigravity", "--mode", "copy", "--no-hooks", "--json")
+	if code != 0 {
+		t.Fatalf("install-global --no-hooks with dedupEnv exit=%d out=%s err=%s", code, out, errOut)
+	}
+	if !strings.Contains(out, `"hooks:deduplicated"`) {
+		t.Fatalf("expected hooks:deduplicated action from install-global --no-hooks, got:\n%s", out)
+	}
+	dedupHooksAfter, err := os.ReadFile(dedupHooksPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(dedupHooksAfter), "maldrek-guard") {
+		t.Fatalf("expected duplicate maldrek-guard removed from dedupHome hooks.json, got:\n%s", string(dedupHooksAfter))
+	}
+	ambHooksAfter, err := os.ReadFile(ambHooksPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(ambHooksAfter) != dupHooks {
+		t.Fatalf("install-global --no-hooks leaked outside dedupEnv into ambientHome hooks.json:\ngot:  %q\nwant: %q", string(ambHooksAfter), dupHooks)
+	}
+
+	// Tilde --kit-root expands against injected App.Env.
+	envKitParent := filepath.Join(t.TempDir(), "tilde-kit-env-sentinel")
+	envKitEnv := isolatedCLIEnv(t, envKitParent)
+	omcMakeKit(t, envKitParent) // creates <envKitParent>/kit
+	code, out, errOut = runCLIWithEnv(t, nil, envKitEnv, "install-global", "--no-hooks", "--kit-root", "~/kit", "--dry-run", "--json")
+	if code != 0 {
+		t.Fatalf("install-global --kit-root ~/kit exit=%d out=%s err=%s", code, out, errOut)
+	}
+
+	// Tilde repo path expands against injected App.Env for legacy-heal pure-FS root lookup.
+	tildeRepoHome := filepath.Join(t.TempDir(), "tilde-legacy-env-sentinel")
+	tildeRepoEnv := isolatedCLIEnv(t, tildeRepoHome)
+	tildeRepo := filepath.Join(tildeRepoHome, "proj")
+	initGitFixture(t, tildeRepo, "main")
+	if _, err := installer.InitRepo(context.Background(), tildeRepo, installer.InitOptions{
+		Profile:               omcStrPtr("light"),
+		Harnesses:             []string{"claude"},
+		RequireTestsDocParity: omcBoolPtr(false),
+		MinFreeDiskGB:         omcFloatPtr(0.0),
+	}); err != nil {
+		t.Fatalf("InitRepo(tildeRepo): %v", err)
+	}
+	legacyHook := "#!/bin/sh\n# stewardkit-managed-hook: pre-commit\nexec stewardkit hooks run pre-commit \"$@\"\n"
+	tildePreCommit := filepath.Join(tildeRepo, ".git", "hooks", "pre-commit")
+	if err := os.MkdirAll(filepath.Dir(tildePreCommit), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tildePreCommit, []byte(legacyHook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ambLegacyRepo := filepath.Join(ambientHome, "proj")
+	ambPreCommit := filepath.Join(ambLegacyRepo, ".git", "hooks", "pre-commit")
+	if err := os.MkdirAll(filepath.Dir(ambPreCommit), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ambPreCommit, []byte(legacyHook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, errOut = runCLIWithProgramEnv(t, "stewardkit", tildeRepoEnv, "config", "~/proj", "--json")
+	if code != 0 {
+		t.Fatalf("config ~/proj exit=%d out=%s err=%s", code, out, errOut)
+	}
+	if !strings.Contains(out, `"mode": "project"`) {
+		t.Fatalf("expected ~/proj to resolve under tildeRepoEnv as project mode, got:\n%s", out)
+	}
+	healedHook, err := os.ReadFile(tildePreCommit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(healedHook), hooks.ManagedHookMarker) || strings.Contains(string(healedHook), hooks.LegacyManagedHookMarker) {
+		t.Fatalf("expected legacy hook upgraded to %q under tildeRepoEnv, got:\n%s", hooks.ManagedHookMarker, string(healedHook))
+	}
+	ambHookAfter, err := os.ReadFile(ambPreCommit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(ambHookAfter) != legacyHook {
+		t.Fatalf("legacy heal leaked outside tildeRepoEnv into ambientHome hook:\ngot:  %q\nwant: %q", string(ambHookAfter), legacyHook)
+	}
+
+	// hooks guard ~/proj, hooks check-compaction ~/proj, and skills validate --all-repo --repo ~/proj honor App.Env.
+	var guardOut, guardErr bytes.Buffer
+	guardApp := cli.NewApp(&guardOut, &guardErr)
+	guardApp.Env = tildeRepoEnv
+	guardApp.Stdin = strings.NewReader(`{"tool_name":"Read","tool_input":{"file_path":"README.md"}}`)
+	if gCode := guardApp.Execute([]string{"hooks", "guard", "~/proj", "--event", "PreToolUse", "--json"}); gCode != 0 {
+		t.Fatalf("hooks guard ~/proj exit=%d out=%s err=%s", gCode, guardOut.String(), guardErr.String())
+	}
+
+	var ccOut, ccErr bytes.Buffer
+	ccApp := cli.NewApp(&ccOut, &ccErr)
+	ccApp.Env = tildeRepoEnv
+	ccApp.Stdin = strings.NewReader(`{}`)
+	if cCode := ccApp.Execute([]string{"hooks", "check-compaction", "~/proj", "--json"}); cCode != 0 {
+		t.Fatalf("hooks check-compaction ~/proj exit=%d out=%s err=%s", cCode, ccOut.String(), ccErr.String())
+	}
+
+	code, out, errOut = runCLIWithEnv(t, nil, tildeRepoEnv, "skills", "validate", "--all-repo", "--repo", "~/proj", "--json")
+	if code != 0 {
+		t.Fatalf("skills validate --all-repo --repo ~/proj exit=%d out=%s err=%s", code, out, errOut)
+	}
+}
+
+func TestSweepPrepFreezeAndVerifyHermeticEnvWithoutHomeFlag(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tmp := makeTempDirResolved(t)
+	envHome := filepath.Join(tmp, "sweep-env-home-sentinel")
+	env := isolatedCLIEnv(t, envHome)
+	repo := filepath.Join(tmp, "repo")
+	if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
+		Profile:                 omcStrPtr("light"),
+		OrchestrationMode:       omcStrPtr("single-agent"),
+		RequireSpecialistSkills: omcBoolPtr(false),
+		RequireTestsDocParity:   omcBoolPtr(false),
+		MinFreeDiskGB:           omcFloatPtr(0.0),
+	}); err != nil {
+		t.Fatalf("InitRepo: %v", err)
+	}
+	writeFixtureFile(t, repo, "main.go", "package main\nfunc main() {}\n")
+	cmInitGitRepo(t, repo, "main", true)
+	testutil.SetBranchPureFS(t, repo, "feat/hermetic-sweep-env")
+	writeFixtureFile(t, repo, "main.go", "package main\nfunc main() { println(1) }\n")
+	runGitFixture(t, repo, "add", "-A")
+	runGitFixture(t, repo, "commit", "-m", "change main")
+
+	// Run sweep-prep --freeze without --home using injected App.Env.
+	code, out, errOut := runCLIWithEnv(t, nil, env, "sweep-prep", repo, "--freeze", "--out", "~/sweep-bundle.md", "--json")
+	if code != 0 {
+		t.Fatalf("sweep-prep --freeze exit=%d out=%s err=%s", code, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(envHome, "sweep-bundle.md")); err != nil {
+		t.Fatalf("expected ~/sweep-bundle.md written under envHome: %v", err)
+	}
+	stateDir, err := config.ExternalStateDir(repo, config.ResolveOptions{Env: env})
+	if err != nil {
+		t.Fatalf("ExternalStateDir: %v", err)
+	}
+	if !strings.HasPrefix(stateDir, envHome) {
+		t.Fatalf("expected stateDir under envHome %q, got %q", envHome, stateDir)
+	}
+	freeze, err := sweepreceipt.ReadFreezeState(ctx, repo, sweepreceipt.FreezeOptions{Env: env})
+	if err != nil || freeze == nil || !freeze.Active {
+		t.Fatalf("expected active freeze state under injected env, got freeze=%+v err=%v", freeze, err)
+	}
+
+	// Verify receipt exists under injected env without --home.
+	code, vOut, vErr := runCLIWithEnv(t, nil, env, "sweep-verify", repo, "--json")
+	var ver struct {
+		ReceiptPath string `json:"receipt_path"`
+	}
+	if err := json.Unmarshal([]byte(vOut), &ver); err != nil {
+		t.Fatalf("sweep-verify exit=%d invalid JSON (%v): out=%s err=%s", code, err, vOut, vErr)
+	}
+	if ver.ReceiptPath == "" || !strings.HasPrefix(ver.ReceiptPath, envHome) {
+		t.Fatalf("sweep-verify exit=%d receipt_path=%q, want non-empty under envHome %q (out=%s err=%s)", code, ver.ReceiptPath, envHome, vOut, vErr)
+	}
+	if strings.Contains(vOut, "no sweep receipt") {
+		t.Fatalf("expected sweep-verify to find receipt under injected env, got:\n%s", vOut)
+	}
+
+	// Unfreeze under injected env without --home.
+	code, uOut, uErr := runCLIWithEnv(t, nil, env, "sweep-prep", repo, "--unfreeze", "--json")
+	if code != 0 {
+		t.Fatalf("sweep-prep --unfreeze exit=%d out=%s err=%s", code, uOut, uErr)
+	}
+	freezeAfter, err := sweepreceipt.ReadFreezeState(ctx, repo, sweepreceipt.FreezeOptions{Env: env})
+	if err != nil || (freezeAfter != nil && freezeAfter.Active) {
+		t.Fatalf("expected freeze cleared under injected env, got freeze=%+v err=%v", freezeAfter, err)
+	}
+}
+
+func writeSeededUpdateCache(t *testing.T, home string, env map[string]string, rec hygiene.UpdateCacheRecord) string {
 	t.Helper()
-	cachePath, err := hygiene.UpdateCheckCachePath(config.ResolveOptions{HomeDir: home})
+	cachePath, err := hygiene.UpdateCheckCachePath(config.ResolveOptions{HomeDir: home, Env: env})
 	if err != nil {
 		t.Fatalf("UpdateCheckCachePath: %v", err)
 	}
@@ -2322,10 +2584,11 @@ func writeSeededUpdateCache(t *testing.T, home string, rec hygiene.UpdateCacheRe
 	return cachePath
 }
 
-func runCompactReminderUpdateJSON(t *testing.T, repo, home, event string) (*hooks.CompactUpdateNotice, string) {
+func runCompactReminderUpdateJSONWithEnv(t *testing.T, repo, home string, env map[string]string, event string) (*hooks.CompactUpdateNotice, string) {
 	t.Helper()
 	var out, errBuf bytes.Buffer
 	app := cli.NewApp(&out, &errBuf)
+	app.Env = env
 	app.Stdin = strings.NewReader(`{}`)
 	code := app.Execute([]string{"hooks", "compact-reminder", repo, "--home", home, "--event", event, "--json"})
 	if code != 0 {
@@ -2343,8 +2606,7 @@ func runCompactReminderUpdateJSON(t *testing.T, repo, home, event string) (*hook
 }
 
 func TestCLIDoctorAndCompactReminderUpdateChecks(t *testing.T) {
-	t.Setenv("MALDREK_NO_UPDATE_CHECK", "")
-	t.Setenv("CI", "")
+	t.Parallel()
 
 	ctx := context.Background()
 	tmp := makeTempDirResolved(t)
@@ -2363,20 +2625,21 @@ func TestCLIDoctorAndCompactReminderUpdateChecks(t *testing.T) {
 	}
 	omcInitGitWithFeatureCommit(t, repo, "feat/update-check")
 
-	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
-	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
-	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	baseEnv := isolatedCLIEnv(t, home)
+	baseEnv["MALDREK_NO_UPDATE_CHECK"] = ""
+	baseEnv["CI"] = ""
 
 	var cachePath string
 
 	t.Run("doctor omits update_available when up-to-date or skipped", func(t *testing.T) {
-		cachePath = writeSeededUpdateCache(t, home, hygiene.UpdateCacheRecord{
+		cachePath = writeSeededUpdateCache(t, home, baseEnv, hygiene.UpdateCacheRecord{
 			CheckedAt:     time.Now().UTC().Format(time.RFC3339),
 			LatestVersion: version.Version,
 			ReleaseURL:    "https://github.com/mitchell-abbott/maldrek/releases/tag/v" + version.Version,
 		})
 		var stdout, stderr bytes.Buffer
 		app := cli.NewApp(&stdout, &stderr)
+		app.Env = baseEnv
 		code := app.Execute([]string{"doctor", repo, "--home", home, "--kit-root", kit, "--min-free-disk-gb", "0", "--json"})
 		var payload struct {
 			OK     bool                 `json:"ok"`
@@ -2410,6 +2673,7 @@ func TestCLIDoctorAndCompactReminderUpdateChecks(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 		app := cli.NewApp(&stdout, &stderr)
+		app.Env = baseEnv
 		app.UpdateChecker = func(ctx context.Context, cfg *config.Config, opts doctor.DoctorOptions) (checks.CheckResult, bool) {
 			res := hygiene.CheckUpdate(ctx, hygiene.UpdateCheckOptions{
 				Config:         cfg,
@@ -2467,14 +2731,14 @@ func TestCLIDoctorAndCompactReminderUpdateChecks(t *testing.T) {
 	})
 
 	t.Run("compact-reminder emits update_notice on SessionStart only and honors opt-outs", func(t *testing.T) {
-		writeSeededUpdateCache(t, home, hygiene.UpdateCacheRecord{
+		writeSeededUpdateCache(t, home, baseEnv, hygiene.UpdateCacheRecord{
 			CheckedAt:     time.Now().UTC().Format(time.RFC3339),
 			LatestVersion: "99.2.0",
 			ReleaseURL:    "https://github.com/mitchell-abbott/maldrek/releases/tag/v99.2.0",
 		})
 
 		// SessionStart JSON
-		ssNotice, ssMarkdown := runCompactReminderUpdateJSON(t, repo, home, "SessionStart")
+		ssNotice, ssMarkdown := runCompactReminderUpdateJSONWithEnv(t, repo, home, baseEnv, "SessionStart")
 		if ssNotice == nil || ssNotice.LatestVersion != "99.2.0" {
 			t.Fatalf("expected SessionStart update_notice 99.2.0, got %+v", ssNotice)
 		}
@@ -2485,6 +2749,7 @@ func TestCLIDoctorAndCompactReminderUpdateChecks(t *testing.T) {
 		// SessionStart markdown
 		var out, errBuf bytes.Buffer
 		app := cli.NewApp(&out, &errBuf)
+		app.Env = baseEnv
 		app.Stdin = strings.NewReader(`{}`)
 		code := app.Execute([]string{"hooks", "compact-reminder", repo, "--home", home, "--event", "SessionStart"})
 		if code != 0 || !strings.Contains(out.String(), "99.2.0") {
@@ -2492,15 +2757,16 @@ func TestCLIDoctorAndCompactReminderUpdateChecks(t *testing.T) {
 		}
 
 		// PreCompact omits update_notice
-		pcNotice, pcMarkdown := runCompactReminderUpdateJSON(t, repo, home, "PreCompact")
+		pcNotice, pcMarkdown := runCompactReminderUpdateJSONWithEnv(t, repo, home, baseEnv, "PreCompact")
 		if pcNotice != nil || strings.Contains(pcMarkdown, "99.2.0") {
 			t.Fatalf("expected PreCompact to omit update_notice, got %+v md=%s", pcNotice, pcMarkdown)
 		}
 
 		// MALDREK_NO_UPDATE_CHECK=1 suppresses notice
 		t.Run("env_opt_out", func(t *testing.T) {
-			t.Setenv("MALDREK_NO_UPDATE_CHECK", "1")
-			notice, _ := runCompactReminderUpdateJSON(t, repo, home, "SessionStart")
+			noUpdateEnv := maps.Clone(baseEnv)
+			noUpdateEnv["MALDREK_NO_UPDATE_CHECK"] = "1"
+			notice, _ := runCompactReminderUpdateJSONWithEnv(t, repo, home, noUpdateEnv, "SessionStart")
 			if notice != nil {
 				t.Fatalf("expected nil update_notice under MALDREK_NO_UPDATE_CHECK=1, got %+v", notice)
 			}
@@ -2508,8 +2774,9 @@ func TestCLIDoctorAndCompactReminderUpdateChecks(t *testing.T) {
 
 		// CI=true suppresses notice
 		t.Run("ci_opt_out", func(t *testing.T) {
-			t.Setenv("CI", "true")
-			notice, _ := runCompactReminderUpdateJSON(t, repo, home, "SessionStart")
+			ciEnv := maps.Clone(baseEnv)
+			ciEnv["CI"] = "true"
+			notice, _ := runCompactReminderUpdateJSONWithEnv(t, repo, home, ciEnv, "SessionStart")
 			if notice != nil {
 				t.Fatalf("expected nil update_notice under CI=true, got %+v", notice)
 			}
@@ -2520,7 +2787,7 @@ func TestCLIDoctorAndCompactReminderUpdateChecks(t *testing.T) {
 		if err := os.WriteFile(localCfgPath, []byte("[maldrek.hygiene]\nupdate_check = false\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		notice, _ := runCompactReminderUpdateJSON(t, repo, home, "SessionStart")
+		notice, _ := runCompactReminderUpdateJSONWithEnv(t, repo, home, baseEnv, "SessionStart")
 		if notice != nil {
 			t.Fatalf("expected nil update_notice when hygiene.update_check=false, got %+v", notice)
 		}
@@ -2620,7 +2887,10 @@ func TestSyncCLIMigratesRepoHooksGitHooksAndSpecialistMetadata(t *testing.T) {
 }
 
 func TestInstallGlobalNoHooksStillDeduplicatesAntigravityHooks(t *testing.T) {
+	t.Parallel()
+
 	t.Run("live_deduplicates_after_plugin_install", func(t *testing.T) {
+		t.Parallel()
 		home := t.TempDir()
 		agDir := filepath.Join(home, ".gemini", "config")
 		if err := os.MkdirAll(agDir, 0o755); err != nil {
@@ -2649,6 +2919,7 @@ func TestInstallGlobalNoHooksStillDeduplicatesAntigravityHooks(t *testing.T) {
 	})
 
 	t.Run("dry_run_previews_before_plugin_hooks_exist", func(t *testing.T) {
+		t.Parallel()
 		home := t.TempDir()
 		agDir := filepath.Join(home, ".gemini", "config")
 		if err := os.MkdirAll(agDir, 0o755); err != nil {
@@ -2677,9 +2948,9 @@ func TestInstallGlobalNoHooksStillDeduplicatesAntigravityHooks(t *testing.T) {
 	})
 
 	t.Run("tilde_home_expansion", func(t *testing.T) {
+		t.Parallel()
 		baseHome := t.TempDir()
-		t.Setenv("HOME", baseHome)
-		t.Setenv("USERPROFILE", baseHome)
+		env := isolatedCLIEnv(t, baseHome)
 		subHome := filepath.Join(baseHome, "alt-home")
 		agDir := filepath.Join(subHome, ".gemini", "config")
 		if err := os.MkdirAll(agDir, 0o755); err != nil {
@@ -2691,7 +2962,7 @@ func TestInstallGlobalNoHooksStillDeduplicatesAntigravityHooks(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		code, out, errOut := runCLI(t, nil, "install-global", "--home", "~/alt-home", "--harnesses", "antigravity", "--mode", "copy", "--no-hooks", "--json")
+		code, out, errOut := runCLIWithEnv(t, nil, env, "install-global", "--home", "~/alt-home", "--harnesses", "antigravity", "--mode", "copy", "--no-hooks", "--json")
 		if code != 0 {
 			t.Fatalf("install-global --home ~/alt-home exit = %d, want 0; out=%s err=%s", code, out, errOut)
 		}
@@ -2708,6 +2979,7 @@ func TestInstallGlobalNoHooksStillDeduplicatesAntigravityHooks(t *testing.T) {
 	})
 
 	t.Run("skipped_antigravity_does_not_deduplicate", func(t *testing.T) {
+		t.Parallel()
 		home := t.TempDir()
 		agDir := filepath.Join(home, ".gemini", "config")
 		if err := os.MkdirAll(agDir, 0o755); err != nil {
@@ -2928,8 +3200,10 @@ func TestSyncCLICoexistingCustomHookPreservedAndSharedConfigIsolation(t *testing
 }
 
 func TestInitGitHooksUpgradesLegacyShims(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	home := t.TempDir()
+	env := isolatedCLIEnv(t, home)
 	testutil.WriteMinimalGitDirPureFS(t, repo, "main")
 	if err := os.MkdirAll(filepath.Join(repo, ".git", "hooks"), 0o755); err != nil {
 		t.Fatal(err)
@@ -2940,8 +3214,7 @@ func TestInitGitHooksUpgradesLegacyShims(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	t.Setenv("HOME", home)
-	code, out, errOut := runCLI(t, nil, "init", repo, "--profile", "standard", "--harnesses", "claude", "--json")
+	code, out, errOut := runCLIWithEnv(t, nil, env, "init", repo, "--profile", "standard", "--harnesses", "claude", "--json")
 	if code != 0 {
 		t.Fatalf("init exit = %d, want 0; out=%s err=%s", code, out, errOut)
 	}

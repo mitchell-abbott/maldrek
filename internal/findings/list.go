@@ -289,7 +289,7 @@ func ListFindings(ctx context.Context, repo string, opts ListOptions) (*Findings
 		ctx = context.Background()
 	}
 
-	root, err := nits.ResolveExistingRepoRoot(repo)
+	root, err := nits.ResolveExistingRepoRootWithEnv(repo, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}

@@ -3,6 +3,7 @@ package hygiene
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1192,5 +1193,112 @@ func TestCleanAuditsDirAndDiskUsage(t *testing.T) {
 	assertExists(t, corruptPath, true)
 	if len(cleanRes.State.Skipped) == 0 || len(cleanRes.Warnings) == 0 {
 		t.Errorf("expected corrupt audit metadata warning/skip, got skipped=%v warnings=%v", cleanRes.State.Skipped, cleanRes.Warnings)
+	}
+}
+
+func TestHygieneCleanAndTempTildeExpansionHonorInjectedEnv(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	tmp := t.TempDir()
+	envHome := filepath.Join(tmp, "hygiene-tilde-home-sentinel")
+	repo := filepath.Join(envHome, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resolvedEnvHome, err := filepath.EvalSymlinks(envHome)
+	if err != nil {
+		resolvedEnvHome = envHome
+	}
+	tmpFile := filepath.Join(resolvedEnvHome, "tmp-file")
+	now := time.Now().UTC()
+	mustWriteFile(t, tmpFile, []byte("temp"), now.Add(-time.Hour))
+
+	env := map[string]string{
+		"HOME":            resolvedEnvHome,
+		"USERPROFILE":     resolvedEnvHome,
+		"XDG_CONFIG_HOME": filepath.Join(resolvedEnvHome, ".config"),
+		"APPDATA":         filepath.Join(resolvedEnvHome, ".config"),
+		"LOCALAPPDATA":    filepath.Join(resolvedEnvHome, ".local"),
+		"XDG_CACHE_HOME":  filepath.Join(resolvedEnvHome, ".cache"),
+		"XDG_STATE_HOME":  filepath.Join(resolvedEnvHome, ".local", "state"),
+	}
+	emptyEnv := map[string]string{}
+
+	testutil.CloneGitRepo(t, repo, "main")
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.WriteConfig(repo, cfg, false); err != nil {
+		t.Fatal(err)
+	}
+
+	// InspectStateDiskUsage honors opts.Env/Platform for ~/repo.
+	if _, err := InspectStateDiskUsage(ctx, "~/repo", CleanOptions{
+		State:    true,
+		Env:      env,
+		Platform: "linux",
+	}); err != nil {
+		t.Fatalf("InspectStateDiskUsage(~/repo, env) error: %v", err)
+	}
+	if _, err := InspectStateDiskUsage(ctx, "~/repo", CleanOptions{
+		State:    true,
+		Env:      emptyEnv,
+		Platform: "linux",
+	}); err == nil {
+		t.Fatal("expected InspectStateDiskUsage to fail closed on empty explicit Env")
+	}
+
+	// expandTempPathUser honors opts.Env/Platform and fails closed without host os.UserHomeDir fallback.
+	expanded, err := expandTempPathUser("~/tmp", CleanOptions{
+		Env:      env,
+		Platform: "linux",
+	})
+	if err != nil {
+		t.Fatalf("expandTempPathUser(~/tmp, env) error: %v", err)
+	}
+	wantExpanded := filepath.Join(resolvedEnvHome, "tmp")
+	if expanded != wantExpanded {
+		t.Fatalf("expandTempPathUser = %q, want %q", expanded, wantExpanded)
+	}
+	if _, err := expandTempPathUser("~/tmp", CleanOptions{
+		Env:      emptyEnv,
+		Platform: "linux",
+	}); err == nil {
+		t.Fatal("expected expandTempPathUser to fail closed on empty explicit Env")
+	}
+
+	// Clean honors opts.Env/Platform for both ~/repo and TempPaths.
+	cleanRes, err := Clean(ctx, "~/repo", CleanOptions{
+		TempPaths: []string{"~/tmp-file"},
+		Env:       env,
+		Platform:  "linux",
+		Now:       func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("Clean(~/repo, ~/tmp-file, env) error: %v", err)
+	}
+	if cleanRes == nil {
+		t.Fatal("expected non-nil CleanResult")
+	}
+	if _, statErr := os.Stat(tmpFile); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected tmpFile %q to be removed by Clean, stat err=%v", tmpFile, statErr)
+	}
+	if _, err := Clean(ctx, "~/repo", CleanOptions{
+		TempPaths: []string{"~/tmp-file"},
+		Env:       emptyEnv,
+		Platform:  "linux",
+		Now:       func() time.Time { return now },
+	}); err == nil {
+		t.Fatal("expected Clean to fail closed on empty explicit Env")
+	}
+	if _, err := Clean(ctx, repo, CleanOptions{
+		TempPaths: []string{"~/tmp-file"},
+		Env:       emptyEnv,
+		Platform:  "linux",
+		Now:       func() time.Time { return now },
+	}); err == nil {
+		t.Fatal("expected Clean to fail closed when TempPaths has tilde and explicit Env omits home vars")
 	}
 }

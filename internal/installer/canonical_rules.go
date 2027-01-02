@@ -310,7 +310,7 @@ func CheckCanonicalRules(ctx context.Context, repoRoot string, opts CanonicalRul
 		ctx = context.Background()
 	}
 
-	root, err := resolveRepoRoot(repoRoot)
+	root, err := resolveRepoRootWithEnv(repoRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}

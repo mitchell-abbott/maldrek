@@ -547,3 +547,73 @@ func TestAuditCLI_CustomRubricRoundTripAndGlobalSubdir(t *testing.T) {
 		t.Fatalf("detached HEAD prep with --branch failed (%d): %s %s", code, dhOKOut, dhOKErr)
 	}
 }
+
+func TestAuditCLI_HermeticEnvContextTokensAndTildeRubricOut(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tmp := makeTempDirResolved(t)
+	envHome := filepath.Join(tmp, "audit-env-home-sentinel")
+	env := isolatedCLIEnv(t, envHome)
+	env["MALDREK_CONTEXT_TOKENS"] = "120000"
+
+	repo := filepath.Join(tmp, "repo")
+	if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
+		Profile:               omcStrPtr("standard"),
+		OrchestrationMode:     omcStrPtr("single-agent"),
+		RequireTestsDocParity: omcBoolPtr(false),
+		MinFreeDiskGB:         omcFloatPtr(0.0),
+	}); err != nil {
+		t.Fatalf("InitRepo: %v", err)
+	}
+	writeFixtureFile(t, repo, "pkg/item.go", "package pkg\nfunc Item() int { return 1 }\n")
+	cmInitGitRepo(t, repo, "main", true)
+	testutil.SetBranchPureFS(t, repo, "feat/audit-env")
+	writeFixtureFile(t, repo, "pkg/item.go", "package pkg\nfunc Item() int { return 2 }\n")
+	runGitFixture(t, repo, "add", "-A")
+	runGitFixture(t, repo, "commit", "-m", "update item")
+
+	// Write custom rubric under injected envHome and reference via tilde paths without --home.
+	rubricPath := filepath.Join(envHome, "custom-rubric.md")
+	if err := os.WriteFile(rubricPath, []byte("# Custom Env Rubric\n\nCheck item behavior.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, prepOut, prepErr := runCLIWithEnv(t, nil, env, "audit", "prep", repo, "--rubric", "~/custom-rubric.md", "--base", "main", "--out", "~/audit-bundle.md", "--json")
+	if code != 0 {
+		t.Fatalf("audit prep with injected env exit=%d out=%s err=%s", code, prepOut, prepErr)
+	}
+	var prep struct {
+		OK            bool   `json:"ok"`
+		ContextTokens int    `json:"context_tokens"`
+		BundlePath    string `json:"bundle_path"`
+		SessionPath   string `json:"session_path"`
+	}
+	if err := json.Unmarshal([]byte(prepOut), &prep); err != nil {
+		t.Fatalf("invalid audit prep JSON: %v\n%s", err, prepOut)
+	}
+	if !prep.OK {
+		t.Fatalf("expected ok=true, got %+v", prep)
+	}
+	if prep.ContextTokens != 120000 {
+		t.Errorf("context_tokens = %d, want 120000 from injected MALDREK_CONTEXT_TOKENS", prep.ContextTokens)
+	}
+	bundlePath := filepath.Join(envHome, "audit-bundle.md")
+	bundleBytes, err := os.ReadFile(bundlePath)
+	if err != nil {
+		t.Fatalf("expected bundle written at %s: %v", bundlePath, err)
+	}
+	if !strings.Contains(string(bundleBytes), "Custom Env Rubric") {
+		t.Errorf("expected custom rubric content in bundle:\n%s", string(bundleBytes))
+	}
+	if prep.SessionPath != "" && !strings.HasPrefix(prep.SessionPath, envHome) {
+		t.Errorf("expected session_path under envHome %q, got %q", envHome, prep.SessionPath)
+	}
+	stateDir, err := config.ExternalStateDir(repo, config.ResolveOptions{Env: env})
+	if err != nil {
+		t.Fatalf("ExternalStateDir: %v", err)
+	}
+	if !strings.HasPrefix(stateDir, envHome) {
+		t.Fatalf("expected stateDir under envHome %q, got %q", envHome, stateDir)
+	}
+}

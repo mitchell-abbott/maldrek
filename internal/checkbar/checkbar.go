@@ -2299,6 +2299,8 @@ func checkRepoSpecialistsFresh(
 	root string,
 	cfg *config.Config,
 	_ *gitContextCache,
+	env map[string]string,
+	platform string,
 ) (checks.CheckResult, []RepoSpecialistFreshnessViolation, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -2376,7 +2378,10 @@ func checkRepoSpecialistsFresh(
 	}
 
 	// Build live repository context ONCE and reuse across all repo specialists.
-	pkt, ctxErr := skills.InspectRepoContext(ctx, root, cfg, skills.TailorContextOptions{})
+	pkt, ctxErr := skills.InspectRepoContext(ctx, root, cfg, skills.TailorContextOptions{
+		Env:      env,
+		Platform: platform,
+	})
 	if ctxErr != nil {
 		if ctx.Err() != nil {
 			return checks.CheckResult{}, nil, ctx.Err()
@@ -2670,8 +2675,8 @@ func scanContainedTestsDocForFigures(
 	return scanTestsDocRelFilesForFigures(root, relFiles, allowISODates)
 }
 
-func resolveContainedRepoPath(resolvedRoot, rawPath string) (string, error) {
-	expanded, err := config.ExpandUser(rawPath)
+func resolveContainedRepoPath(resolvedRoot, rawPath string, env map[string]string, platform string) (string, error) {
+	expanded, err := config.ExpandUserWithEnv(rawPath, env, platform)
 	if err != nil {
 		return "", err
 	}
@@ -2695,7 +2700,7 @@ func ScanTestsDocForFigures(repoRoot, docsTestsPath string, allowISODates bool) 
 		return []FigureViolation{}, []string{err.Error()}
 	}
 
-	contained, err := resolveContainedRepoPath(root, docsTestsPath)
+	contained, err := resolveContainedRepoPath(root, docsTestsPath, nil, "")
 	if err != nil {
 		return []FigureViolation{}, []string{err.Error()}
 	}
@@ -2760,6 +2765,8 @@ func checkNoTestFiguresGate(
 	cfg *config.Config,
 	gitCache *gitContextCache,
 	parseErrors *[]string,
+	env map[string]string,
+	platform string,
 ) (checks.CheckResult, []FigureViolation) {
 	if cfg.Mode != config.ModeProject {
 		return checks.CheckResult{
@@ -2777,7 +2784,7 @@ func checkNoTestFiguresGate(
 	}
 
 	docsTests := cfg.Docs.Tests
-	contained, err := resolveContainedRepoPath(root, docsTests)
+	contained, err := resolveContainedRepoPath(root, docsTests, env, platform)
 	if err != nil {
 		*parseErrors = append(*parseErrors, err.Error())
 		return checks.CheckResult{
@@ -3100,10 +3107,11 @@ func ResolveExistingDir(expandedPath, displayPath, kind, statErrVerb string) (st
 	return root, nil
 }
 
-// ResolveRepoRoot expands "~" and resolves repoRoot as an existing directory,
-// failing closed on symlink loops, missing paths, and non-directory paths.
-func ResolveRepoRoot(repoRoot string) (string, error) {
-	expandedRepo, err := config.ExpandUser(repoRoot)
+// ResolveRepoRootWithEnv expands "~" via config.ExpandUserWithEnv and resolves
+// repoRoot as an existing directory, failing closed on symlink loops, missing
+// paths, non-directory paths, and missing home variables when env != nil.
+func ResolveRepoRootWithEnv(repoRoot string, env map[string]string, platform string) (string, error) {
+	expandedRepo, err := config.ExpandUserWithEnv(repoRoot, env, platform)
 	if err != nil {
 		return "", &CheckBarError{
 			Msg: fmt.Sprintf("unable to resolve repository directory %s: %v", repoRoot, err),
@@ -3113,12 +3121,19 @@ func ResolveRepoRoot(repoRoot string) (string, error) {
 	return ResolveExistingDir(expandedRepo, repoRoot, "repository", "resolve")
 }
 
+// ResolveRepoRoot delegates to ResolveRepoRootWithEnv(repoRoot, nil, "").
+func ResolveRepoRoot(repoRoot string) (string, error) {
+	return ResolveRepoRootWithEnv(repoRoot, nil, "")
+}
+
 func prepareGitBarGateWithOptions(
 	ctx context.Context,
 	root string,
 	cfg *config.Config,
 	baseRef *string,
 	stagedOnly bool,
+	env map[string]string,
+	platform string,
 ) (context.Context, string, *gitContextCache, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -3131,7 +3146,7 @@ func prepareGitBarGateWithOptions(
 			Msg: "directory is excluded by user config (projectless.exclude_paths)",
 		}
 	}
-	resolvedRoot, err := ResolveRepoRoot(root)
+	resolvedRoot, err := ResolveRepoRootWithEnv(root, env, platform)
 	if err != nil {
 		return nil, "", nil, err
 	}
@@ -3158,8 +3173,10 @@ func prepareGitBarGate(
 	root string,
 	cfg *config.Config,
 	baseRef *string,
+	env map[string]string,
+	platform string,
 ) (context.Context, string, *gitContextCache, error) {
-	return prepareGitBarGateWithOptions(ctx, root, cfg, baseRef, false)
+	return prepareGitBarGateWithOptions(ctx, root, cfg, baseRef, false, env, platform)
 }
 
 // CheckProtectedFilesGate evaluates the protected_files Bar gate using an
@@ -3172,7 +3189,7 @@ func CheckProtectedFilesGate(
 	allowProtected bool,
 	baseRef *string,
 ) (checks.CheckResult, error) {
-	ctx, resolvedRoot, gitCache, err := prepareGitBarGate(ctx, root, cfg, baseRef)
+	ctx, resolvedRoot, gitCache, err := prepareGitBarGate(ctx, root, cfg, baseRef, nil, "")
 	if err != nil {
 		return checks.CheckResult{}, err
 	}
@@ -3203,14 +3220,14 @@ func runNoTestFiguresGateForBase(ctx context.Context, root string, cfg *config.C
 	}
 	if cfg.Mode != config.ModeProject || !cfg.Bar.NoTestFiguresInDocs {
 		var parseErrors []string
-		res, _ := checkNoTestFiguresGate(ctx, root, cfg, nil, &parseErrors)
+		res, _ := checkNoTestFiguresGate(ctx, root, cfg, nil, &parseErrors, nil, "")
 		return res
 	}
 	var basePtr *string
 	if trimmed := strings.TrimSpace(baseRef); trimmed != "" {
 		basePtr = &trimmed
 	}
-	ctx, resolvedRoot, gitCache, err := prepareGitBarGateWithOptions(ctx, root, cfg, basePtr, false)
+	ctx, resolvedRoot, gitCache, err := prepareGitBarGateWithOptions(ctx, root, cfg, basePtr, false, nil, "")
 	if err != nil {
 		return checks.CheckResult{
 			Name:   "no_test_figures_in_docs",
@@ -3219,7 +3236,7 @@ func runNoTestFiguresGateForBase(ctx context.Context, root string, cfg *config.C
 		}
 	}
 	var parseErrors []string
-	res, _ := checkNoTestFiguresGate(ctx, resolvedRoot, cfg, gitCache, &parseErrors)
+	res, _ := checkNoTestFiguresGate(ctx, resolvedRoot, cfg, gitCache, &parseErrors, nil, "")
 	return res
 }
 
@@ -3246,7 +3263,7 @@ func CheckSpecialistGeneratedAtGate(
 	cfg *config.Config,
 	baseRef *string,
 ) (checks.CheckResult, error) {
-	ctx, resolvedRoot, gitCache, err := prepareGitBarGate(ctx, root, cfg, baseRef)
+	ctx, resolvedRoot, gitCache, err := prepareGitBarGate(ctx, root, cfg, baseRef, nil, "")
 	if err != nil {
 		return checks.CheckResult{}, err
 	}
@@ -3283,7 +3300,7 @@ func CheckRepoSpecialistsFreshGate(
 	if err != nil {
 		return checks.CheckResult{}, err
 	}
-	res, _, err := checkRepoSpecialistsFresh(ctx, resolvedRoot, cfg, nil)
+	res, _, err := checkRepoSpecialistsFresh(ctx, resolvedRoot, cfg, nil, nil, "")
 	if err != nil {
 		return checks.CheckResult{}, err
 	}
@@ -3298,7 +3315,7 @@ func CheckIntentPropagationGate(
 	cfg *config.Config,
 	baseRef *string,
 ) (checks.CheckResult, error) {
-	ctx, resolvedRoot, gitCache, err := prepareGitBarGate(ctx, root, cfg, baseRef)
+	ctx, resolvedRoot, gitCache, err := prepareGitBarGate(ctx, root, cfg, baseRef, nil, "")
 	if err != nil {
 		return checks.CheckResult{}, err
 	}
@@ -3316,7 +3333,7 @@ func CheckFoldedGitBarGates(
 	allowProtected bool,
 	baseRef *string,
 ) (protCheck, specGenCheck, intentPropCheck checks.CheckResult, err error) {
-	ctx, resolvedRoot, gitCache, err := prepareGitBarGate(ctx, root, cfg, baseRef)
+	ctx, resolvedRoot, gitCache, err := prepareGitBarGate(ctx, root, cfg, baseRef, nil, "")
 	if err != nil {
 		return checks.CheckResult{}, checks.CheckResult{}, checks.CheckResult{}, err
 	}
@@ -3395,9 +3412,9 @@ func RunFoldedBarGatesBatch(
 		err          error
 	)
 	if opts.ResolvedGit != nil {
-		ctx, resolvedRoot, gitCache, err = prepareResolvedGitBarGate(ctx, root, cfg, *opts.ResolvedGit, false)
+		ctx, resolvedRoot, gitCache, err = prepareResolvedGitBarGate(ctx, root, cfg, *opts.ResolvedGit, false, opts.Env, opts.Platform)
 	} else {
-		ctx, resolvedRoot, gitCache, err = prepareGitBarGate(ctx, root, cfg, opts.BaseRef)
+		ctx, resolvedRoot, gitCache, err = prepareGitBarGate(ctx, root, cfg, opts.BaseRef, opts.Env, opts.Platform)
 	}
 	if err != nil {
 		return FoldedBarGatesBatchResult{}, err
@@ -3423,7 +3440,7 @@ func RunFoldedBarGatesBatch(
 	if cfg.Mode == config.ModeProject && cfg.Bar.NoTestFiguresInDocs {
 		figCache = gitCache
 	}
-	out.NoTestFigures, _ = checkNoTestFiguresGate(ctx, resolvedRoot, cfg, figCache, &parseErrors)
+	out.NoTestFigures, _ = checkNoTestFiguresGate(ctx, resolvedRoot, cfg, figCache, &parseErrors, opts.Env, opts.Platform)
 
 	_, _, specSkip, err := validateSpecialistGeneratedAtGate(ctx, cfg)
 	if err != nil {
@@ -3441,7 +3458,7 @@ func RunFoldedBarGatesBatch(
 		}
 	}
 
-	out.RepoSpecialistsFresh, _, err = checkRepoSpecialistsFresh(ctx, resolvedRoot, cfg, gitCache)
+	out.RepoSpecialistsFresh, _, err = checkRepoSpecialistsFresh(ctx, resolvedRoot, cfg, gitCache, opts.Env, opts.Platform)
 	if err != nil {
 		return FoldedBarGatesBatchResult{}, err
 	}
@@ -3467,6 +3484,8 @@ func prepareResolvedGitBarGate(
 	cfg *config.Config,
 	gitIn ResolvedGitInput,
 	requireGitToplevel bool,
+	env map[string]string,
+	platform string,
 ) (context.Context, string, *gitContextCache, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -3479,7 +3498,7 @@ func prepareResolvedGitBarGate(
 			Msg: "directory is excluded by user config (projectless.exclude_paths)",
 		}
 	}
-	resolvedRoot, err := ResolveRepoRoot(root)
+	resolvedRoot, err := ResolveRepoRootWithEnv(root, env, platform)
 	if err != nil {
 		return ctx, "", nil, err
 	}
@@ -3506,7 +3525,7 @@ func CheckFoldedGitBarGatesWithResolvedGit(
 	allowProtected bool,
 	gitIn ResolvedGitInput,
 ) (protCheck, specGenCheck, intentPropCheck checks.CheckResult, err error) {
-	ctx, resolvedRoot, gitCache, err := prepareResolvedGitBarGate(ctx, root, cfg, gitIn, false)
+	ctx, resolvedRoot, gitCache, err := prepareResolvedGitBarGate(ctx, root, cfg, gitIn, false, nil, "")
 	if err != nil {
 		return checks.CheckResult{}, checks.CheckResult{}, checks.CheckResult{}, err
 	}
@@ -3552,7 +3571,7 @@ func CheckSpecialistGeneratedAtWithResolvedGit(
 	if skipRes != nil {
 		return *skipRes, nil
 	}
-	ctx, resolvedRoot, gitCache, err := prepareResolvedGitBarGate(ctx, root, cfg, gitIn, true)
+	ctx, resolvedRoot, gitCache, err := prepareResolvedGitBarGate(ctx, root, cfg, gitIn, true, nil, "")
 	if err != nil {
 		return checks.CheckResult{}, err
 	}
@@ -3579,7 +3598,7 @@ func CheckIntentPropagationWithResolvedGit(
 	if skipRes != nil {
 		return *skipRes, nil
 	}
-	ctx, resolvedRoot, gitCache, err := prepareResolvedGitBarGate(ctx, root, cfg, gitIn, false)
+	ctx, resolvedRoot, gitCache, err := prepareResolvedGitBarGate(ctx, root, cfg, gitIn, false, nil, "")
 	if err != nil {
 		return checks.CheckResult{}, err
 	}
@@ -3599,7 +3618,7 @@ func RunCheckBar(ctx context.Context, repoRoot string, opts Options) (*CheckBarR
 		}
 	}
 
-	root, err := ResolveRepoRoot(repoRoot)
+	root, err := ResolveRepoRootWithEnv(repoRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
@@ -3610,7 +3629,7 @@ func RunCheckBar(ctx context.Context, repoRoot string, opts Options) (*CheckBarR
 	} else {
 		var resolvedHome string
 		if opts.HomeDir != "" {
-			expandedHome, herr := config.ExpandUser(opts.HomeDir)
+			expandedHome, herr := config.ExpandUserWithEnv(opts.HomeDir, opts.Env, opts.Platform)
 			if herr != nil {
 				return nil, &CheckBarError{
 					Msg: fmt.Sprintf("unable to resolve home directory %s: %v", opts.HomeDir, herr),
@@ -3627,7 +3646,9 @@ func RunCheckBar(ctx context.Context, repoRoot string, opts Options) (*CheckBarR
 		}
 
 		resolvedCfg, err := config.ResolveWithSources(ctx, root, config.LoadOptions{
-			HomeDir: resolvedHome,
+			HomeDir:  resolvedHome,
+			Env:      opts.Env,
+			Platform: opts.Platform,
 		})
 		if err != nil {
 			return nil, err
@@ -3696,12 +3717,12 @@ func RunCheckBar(ctx context.Context, repoRoot string, opts Options) (*CheckBarR
 	if !opts.SkipDocReaders {
 		docCheck, docReaders = checkDocReadersGate(root, cfg, &parseErrors)
 	}
-	figCheck, figureViolations := checkNoTestFiguresGate(ctx, root, cfg, gitCache, &parseErrors)
+	figCheck, figureViolations := checkNoTestFiguresGate(ctx, root, cfg, gitCache, &parseErrors, opts.Env, opts.Platform)
 	specGenCheck, specGenViolations, err := checkSpecialistGeneratedAt(ctx, root, cfg, gitCache)
 	if err != nil {
 		return nil, err
 	}
-	specFreshCheck, specFreshViolations, err := checkRepoSpecialistsFresh(ctx, root, cfg, gitCache)
+	specFreshCheck, specFreshViolations, err := checkRepoSpecialistsFresh(ctx, root, cfg, gitCache, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
@@ -3797,6 +3818,8 @@ func RunCheckBar(ctx context.Context, repoRoot string, opts Options) (*CheckBarR
 			HomeDir:          opts.HomeDir,
 			Config:           cfg,
 			PreResolvedGit:   preFindingsGit,
+			Env:              opts.Env,
+			Platform:         opts.Platform,
 		})
 		if hygieneErr != nil {
 			findingsHygieneCheck = checks.CheckResult{
@@ -3811,6 +3834,8 @@ func RunCheckBar(ctx context.Context, repoRoot string, opts Options) (*CheckBarR
 	nitsHygieneCheck := CheckNitsHygiene(ctx, root, cfg, NitsHygieneOptions{
 		StagedOnly: opts.StagedOnly,
 		HomeDir:    opts.HomeDir,
+		Env:        opts.Env,
+		Platform:   opts.Platform,
 	})
 
 	checkList := make([]checks.CheckResult, 0, 17)

@@ -1630,7 +1630,10 @@ func MatchSkillsForDomains(
 	// Reuse caller's read-only ContextPacket or inspect lazily once if RepoRoot is provided.
 	pkt := opts.ContextPacket
 	if pkt == nil && strings.TrimSpace(opts.RepoRoot) != "" && len(inferred) > 0 {
-		inspected, ierr := InspectRepoContext(context.Background(), opts.RepoRoot, policy.effectiveCfg, TailorContextOptions{})
+		inspected, ierr := InspectRepoContext(context.Background(), opts.RepoRoot, policy.effectiveCfg, TailorContextOptions{
+			Env:      opts.Env,
+			Platform: opts.Platform,
+		})
 		if ierr != nil {
 			return DiffSkillRouting{}, ierr
 		}
@@ -1951,7 +1954,7 @@ func MatchSkillsFromDiff(
 		return nil, DiffSkillRouting{}, nil, newSkillsError("limit must be >= 1")
 	}
 
-	root, resolvedHome, err := resolveSkillsRepoAndHomeDirs(repoRoot, opts.HomeDir, false)
+	root, resolvedHome, err := resolveSkillsRepoAndHomeDirs(repoRoot, opts.HomeDir, false, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, DiffSkillRouting{}, nil, err
 	}
@@ -2186,7 +2189,10 @@ func MatchSkillsFromDiff(
 
 	var ctxPkt *RepoContextPacket
 	if len(changedPaths) > 0 {
-		pkt, perr := InspectRepoContext(ctx, root, cfg, TailorContextOptions{})
+		pkt, perr := InspectRepoContext(ctx, root, cfg, TailorContextOptions{
+			Env:      opts.Env,
+			Platform: opts.Platform,
+		})
 		if perr != nil {
 			return nil, DiffSkillRouting{}, nil, perr
 		}

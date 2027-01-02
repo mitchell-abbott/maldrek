@@ -586,7 +586,7 @@ func containmentRelativePath(root, target, platform string) (string, bool) {
 	return filepath.ToSlash(rel), true
 }
 
-func expandGuardUserPath(raw, tildeHome string) (string, error) {
+func expandGuardUserPath(raw, tildeHome string, env map[string]string, platform string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "~" || strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, `~\`) {
 		if tildeHome != "" {
@@ -595,17 +595,17 @@ func expandGuardUserPath(raw, tildeHome string) (string, error) {
 			}
 			return filepath.Join(tildeHome, trimmed[2:]), nil
 		}
-		return config.ExpandUser(trimmed)
+		return config.ExpandUserWithEnv(trimmed, env, platform)
 	}
 	return trimmed, nil
 }
 
-func resolveTargetNormalizedPath(resolvedRoot, baseDir, rawTarget, tildeHome, platform string) (resolvedTarget, rel string, inside, unresolvable bool) {
+func resolveTargetNormalizedPath(resolvedRoot, baseDir, rawTarget, tildeHome string, env map[string]string, platform string) (resolvedTarget, rel string, inside, unresolvable bool) {
 	trimmed := strings.TrimSpace(rawTarget)
 	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
 		return "", "", false, trimmed != ""
 	}
-	expanded, err := expandGuardUserPath(trimmed, tildeHome)
+	expanded, err := expandGuardUserPath(trimmed, tildeHome, env, platform)
 	if err != nil {
 		return "", "", false, true
 	}
@@ -647,8 +647,8 @@ func resolveTargetNormalizedPath(resolvedRoot, baseDir, rawTarget, tildeHome, pl
 	return resolved, "", false, false
 }
 
-func resolveTargetRelativeToRepo(resolvedRoot, baseDir, rawTarget, platform string) (rel string, inside, unresolvable bool) {
-	_, rel, inside, unresolvable = resolveTargetNormalizedPath(resolvedRoot, baseDir, rawTarget, "", platform)
+func resolveTargetRelativeToRepo(resolvedRoot, baseDir, rawTarget, tildeHome string, env map[string]string, platform string) (rel string, inside, unresolvable bool) {
+	_, rel, inside, unresolvable = resolveTargetNormalizedPath(resolvedRoot, baseDir, rawTarget, tildeHome, env, platform)
 	return rel, inside, unresolvable
 }
 
@@ -666,7 +666,7 @@ func isDotGitRelPath(rel string) bool {
 	return false
 }
 
-func targetHitsGitControlRoots(resolvedTarget, rawTarget, baseDir, resolvedRoot, tildeHome, platform string, gitRoots guardGitControlRoots) bool {
+func targetHitsGitControlRoots(resolvedTarget, rawTarget, baseDir, resolvedRoot, tildeHome string, env map[string]string, platform string, gitRoots guardGitControlRoots) bool {
 	if isDotGitRelPath(rawTarget) {
 		return true
 	}
@@ -690,7 +690,7 @@ func targetHitsGitControlRoots(resolvedTarget, rawTarget, baseDir, resolvedRoot,
 		return true
 	}
 	if rawTarget != "" {
-		if expanded, err := expandGuardUserPath(rawTarget, tildeHome); err == nil {
+		if expanded, err := expandGuardUserPath(rawTarget, tildeHome, env, platform); err == nil {
 			cand := expanded
 			if !filepath.IsAbs(cand) {
 				base := baseDir
@@ -709,7 +709,7 @@ func targetHitsGitControlRoots(resolvedTarget, rawTarget, baseDir, resolvedRoot,
 	return false
 }
 
-func resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, repoArg, tildeHome, platform string) string {
+func resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, repoArg, tildeHome string, env map[string]string, platform string) string {
 	_ = platform
 	trimmed := strings.TrimSpace(repoArg)
 	if trimmed == "" {
@@ -718,7 +718,7 @@ func resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, repoArg, tildeHome, pl
 		}
 		return resolvedRoot
 	}
-	expanded, err := expandGuardUserPath(trimmed, tildeHome)
+	expanded, err := expandGuardUserPath(trimmed, tildeHome, env, platform)
 	if err != nil {
 		return ""
 	}
@@ -1259,6 +1259,9 @@ func resolveFirstTildeHome(opts GuardOptions) string {
 	if h := strings.TrimSpace(opts.HomeDir); h != "" {
 		return h
 	}
+	if opts.Env != nil {
+		return config.LookupEnvHome(opts.Env, opts.Platform)
+	}
 	if h := strings.TrimSpace(lookupEnv(opts.Env, "HOME")); h != "" {
 		return h
 	}
@@ -1768,20 +1771,20 @@ func collectRequiredAllowOnceActions(
 }
 
 func resolveSinglePreToolUseTarget(
-	rawTarget, resolvedRoot, effectiveCwd, tildeHome, platform string,
+	rawTarget, resolvedRoot, effectiveCwd, tildeHome string, env map[string]string, platform string,
 	gitRoots guardGitControlRoots,
 ) (rel string, inside, unresolvable, dotGit bool) {
-	resolvedTarget, rel, inside, unresolvable := resolveTargetNormalizedPath(resolvedRoot, effectiveCwd, rawTarget, tildeHome, platform)
+	resolvedTarget, rel, inside, unresolvable := resolveTargetNormalizedPath(resolvedRoot, effectiveCwd, rawTarget, tildeHome, env, platform)
 	dotGit = inside && !unresolvable && isDotGitRelPath(rel)
 	if !dotGit && !unresolvable {
-		dotGit = targetHitsGitControlRoots(resolvedTarget, rawTarget, effectiveCwd, resolvedRoot, tildeHome, platform, gitRoots)
+		dotGit = targetHitsGitControlRoots(resolvedTarget, rawTarget, effectiveCwd, resolvedRoot, tildeHome, env, platform, gitRoots)
 	}
 	return rel, inside, unresolvable, dotGit
 }
 
 func resolvePreToolUseFileTargets(
 	targets []string,
-	resolvedRoot, effectiveCwd, tildeHome, platform string,
+	resolvedRoot, effectiveCwd, tildeHome string, env map[string]string, platform string,
 	gitRoots guardGitControlRoots,
 	resolvedCount, resolvedBytes *int,
 ) (insideRepoPaths, unresolvableTargets []string, dotGitHit, limitExceeded bool) {
@@ -1790,7 +1793,7 @@ func resolvePreToolUseFileTargets(
 			limitExceeded = true
 			break
 		}
-		rel, inside, unresolvable, dotGit := resolveSinglePreToolUseTarget(rawTarget, resolvedRoot, effectiveCwd, tildeHome, platform, gitRoots)
+		rel, inside, unresolvable, dotGit := resolveSinglePreToolUseTarget(rawTarget, resolvedRoot, effectiveCwd, tildeHome, env, platform, gitRoots)
 		if dotGit {
 			dotGitHit = true
 		}
@@ -1806,7 +1809,7 @@ func resolvePreToolUseFileTargets(
 
 func resolveStewardkitWriteTargets(
 	cls stewardkitClassification,
-	resolvedRoot, cmdCwd, tildeHome, platform string,
+	resolvedRoot, cmdCwd, tildeHome string, env map[string]string, platform string,
 	gitRoots guardGitControlRoots,
 	resolvedCount, resolvedBytes *int,
 ) (insidePaths, unresPaths []string, dotGitHit, limitExceeded bool) {
@@ -1816,9 +1819,9 @@ func resolveStewardkitWriteTargets(
 		}
 		baseDir := cmdCwd
 		if !useCwd {
-			baseDir = resolveStewardkitBaseDir(resolvedRoot, cmdCwd, cls.repoArg, tildeHome, platform)
+			baseDir = resolveStewardkitBaseDir(resolvedRoot, cmdCwd, cls.repoArg, tildeHome, env, platform)
 		}
-		inB, unB, dgB, limB := resolvePreToolUseFileTargets(targets, resolvedRoot, baseDir, tildeHome, platform, gitRoots, resolvedCount, resolvedBytes)
+		inB, unB, dgB, limB := resolvePreToolUseFileTargets(targets, resolvedRoot, baseDir, tildeHome, env, platform, gitRoots, resolvedCount, resolvedBytes)
 		unresPaths = append(unresPaths, unB...)
 		if dgB {
 			dotGitHit = true
@@ -1902,6 +1905,7 @@ func evaluatePreToolUse(
 			resolvedRoot,
 			effectiveCwd,
 			tildeHome,
+			opts.Env,
 			opts.Platform,
 			gitRoots,
 			&resolvedCount,
@@ -1959,7 +1963,7 @@ func evaluatePreToolUse(
 		if isMaldrekBin(sc.bin) {
 			cls := classifyStewardkitCommand(sc, cfg, opts)
 			if len(cls.writeTargets) > 0 {
-				writeBaseDir := resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, cls.repoArg, tildeHome, opts.Platform)
+				writeBaseDir := resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, cls.repoArg, tildeHome, opts.Env, opts.Platform)
 				if dec, adv := checkConfigAntiTamperTargets(cls.writeTargets, resolvedRoot, writeBaseDir, tildeHome, false, cfg, event, opts); dec != nil {
 					return dec, nil
 				} else if adv != "" {
@@ -1969,7 +1973,7 @@ func evaluatePreToolUse(
 			if len(cls.conditionalTargets) > 0 {
 				condBaseDir := effectiveCwd
 				if !cls.useCwdForCond {
-					condBaseDir = resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, cls.repoArg, tildeHome, opts.Platform)
+					condBaseDir = resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, cls.repoArg, tildeHome, opts.Env, opts.Platform)
 				}
 				if dec, adv := checkConfigAntiTamperTargets(cls.conditionalTargets, resolvedRoot, condBaseDir, tildeHome, false, cfg, event, opts); dec != nil {
 					return dec, nil
@@ -1985,7 +1989,7 @@ func evaluatePreToolUse(
 			}
 			if (len(cls.writeTargets) > 0 || len(cls.conditionalTargets) > 0) && !targetLimitExceeded {
 				swInside, swUnres, dotGit, swLim := resolveStewardkitWriteTargets(
-					cls, resolvedRoot, effectiveCwd, tildeHome, opts.Platform, gitRoots, &resolvedCount, &resolvedBytes,
+					cls, resolvedRoot, effectiveCwd, tildeHome, opts.Env, opts.Platform, gitRoots, &resolvedCount, &resolvedBytes,
 				)
 				if dotGit {
 					return denyGuardDecision(cfg.Mode, event, "git_hook_bypass", "modifying .git/ files via maldrek write command is forbidden"), nil
@@ -2124,7 +2128,10 @@ func (ps *postToolUseSpecialistState) validate(
 	ps.checked[key] = true
 	if !ps.repoCtxLoaded {
 		ps.repoCtxLoaded = true
-		ps.repoCtx, ps.repoCtxErr = skills.InspectRepoContext(ctx, resolvedRoot, cfg, skills.TailorContextOptions{})
+		ps.repoCtx, ps.repoCtxErr = skills.InspectRepoContext(ctx, resolvedRoot, cfg, skills.TailorContextOptions{
+			Env:      opts.Env,
+			Platform: opts.Platform,
+		})
 	}
 	if ps.repoCtxErr != nil {
 		if ps.ctxWarned {
@@ -2198,6 +2205,7 @@ func evaluatePostToolUse(
 	docsTestsNorm := normalizeConfigRelPath(cfg.Docs.Tests, opts.Platform)
 	checkedTestsDoc := false
 	checkedConfigSync := false
+	tildeHome := resolveFirstTildeHome(opts)
 	resolvedBytes := 0
 	specState := postToolUseSpecialistState{checked: make(map[string]bool)}
 
@@ -2206,7 +2214,7 @@ func evaluatePostToolUse(
 			notes = append(notes, fmt.Sprintf("PostToolUse path inspection truncated at safety limit (%d distinct targets / %d bytes; split large multi-file edits into smaller batches)", maxGuardResolvedPaths, maxGuardResolvedPathBytes))
 			break
 		}
-		relPath, inside, unresolvable := resolveTargetRelativeToRepo(resolvedRoot, effectiveCwd, rawTarget, opts.Platform)
+		relPath, inside, unresolvable := resolveTargetRelativeToRepo(resolvedRoot, effectiveCwd, rawTarget, tildeHome, opts.Env, opts.Platform)
 		if !inside || unresolvable || relPath == "" {
 			continue
 		}
@@ -2323,7 +2331,7 @@ func EvaluateGuard(
 	simWinDrivePath := isWinPlatform(opts.Platform) && runtime.GOOS != "windows" &&
 		fsutil.IsAnchoredPath(effectiveRoot) && !filepath.IsAbs(effectiveRoot)
 	if effectiveRoot != "" && !simWinDrivePath {
-		if found, ferr := config.FindRepoRoot(effectiveRoot); ferr == nil && found != "" {
+		if found, ferr := config.FindRepoRootWithEnv(effectiveRoot, opts.Env, opts.Platform); ferr == nil && found != "" {
 			effectiveRoot = found
 		}
 	}
@@ -2364,14 +2372,14 @@ func EvaluateGuard(
 	if effectiveRoot != "" {
 		if simWinDrivePath {
 			initialRoot = effectiveRoot
-		} else if r, rerr := resolveHookRepoRoot(effectiveRoot); rerr == nil {
-			initialRoot = r
 		} else {
-			expanded, expErr := config.ExpandUser(effectiveRoot)
-			if expErr != nil {
-				expanded = effectiveRoot
+			if r, rerr := resolveHookRepoRoot(effectiveRoot, opts.Env, opts.Platform); rerr == nil {
+				initialRoot = r
+			} else if exp, expErr := config.ExpandUserWithEnv(effectiveRoot, opts.Env, opts.Platform); expErr == nil {
+				initialRoot = filepath.Clean(exp)
+			} else {
+				initialRoot = filepath.Clean(effectiveRoot)
 			}
-			initialRoot = filepath.Clean(expanded)
 		}
 	}
 
@@ -2401,7 +2409,7 @@ func EvaluateGuard(
 		if simWinCwd {
 			effectiveCwd = rawCwd
 		} else {
-			expandedCwd, expErr := config.ExpandUser(rawCwd)
+			expandedCwd, expErr := config.ExpandUserWithEnv(rawCwd, opts.Env, opts.Platform)
 			if expErr != nil {
 				expandedCwd = rawCwd
 			}

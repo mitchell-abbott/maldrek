@@ -1161,3 +1161,63 @@ func TestDetectErrorRedactsSecretsAndWalkSkipsSymlinkDirs(t *testing.T) {
 		t.Fatalf("DiscoverTestsUniversal followed symlink dir into external Go test: %+v", res)
 	}
 }
+
+func TestDetectRepoOnboardingTildePathsHonorInjectedEnv(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	tmp := t.TempDir()
+	envHome := filepath.Join(tmp, "detect-tilde-home-sentinel")
+	repo := filepath.Join(envHome, "repo")
+	altHome := filepath.Join(envHome, "home")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(altHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, filepath.Join(repo, "README.md"), "# Demo\n")
+	resolvedEnvHome, err := filepath.EvalSymlinks(envHome)
+	if err != nil {
+		resolvedEnvHome = envHome
+	}
+	env := map[string]string{
+		"HOME":            resolvedEnvHome,
+		"USERPROFILE":     resolvedEnvHome,
+		"XDG_CONFIG_HOME": filepath.Join(resolvedEnvHome, ".config"),
+		"APPDATA":         filepath.Join(resolvedEnvHome, ".config"),
+		"LOCALAPPDATA":    filepath.Join(resolvedEnvHome, ".local"),
+		"XDG_CACHE_HOME":  filepath.Join(resolvedEnvHome, ".cache"),
+		"XDG_STATE_HOME":  filepath.Join(resolvedEnvHome, ".local", "state"),
+	}
+
+	rep, err := DetectRepoOnboarding(ctx, "~/repo", Options{
+		HomeDir:  "~/home",
+		Env:      env,
+		Platform: "linux",
+	})
+	if err != nil {
+		t.Fatalf("DetectRepoOnboarding(~/repo, ~/home, env) error: %v", err)
+	}
+	if !strings.HasPrefix(rep.RepoRoot, resolvedEnvHome) {
+		t.Fatalf("rep.RepoRoot = %q, want prefix %q", rep.RepoRoot, resolvedEnvHome)
+	}
+	if !rep.HasReadme {
+		t.Fatalf("expected HasReadme=true for repo under envHome")
+	}
+
+	if _, err := DetectRepoOnboarding(ctx, "~/repo", Options{
+		HomeDir:  "~/home",
+		Env:      map[string]string{},
+		Platform: "linux",
+	}); err == nil {
+		t.Fatal("expected DetectRepoOnboarding to fail closed on empty explicit Env")
+	}
+	if _, err := DetectRepoOnboarding(ctx, repo, Options{
+		HomeDir:  "~/home",
+		Env:      map[string]string{},
+		Platform: "linux",
+	}); err == nil {
+		t.Fatal("expected DetectRepoOnboarding to fail closed when HomeDir is tilde and explicit Env omits home vars")
+	}
+}

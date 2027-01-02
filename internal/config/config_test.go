@@ -5026,3 +5026,346 @@ func TestWriteUserConfigCreatesOwnerOnlyParentDir(t *testing.T) {
 		t.Errorf("config file perm = %#o, want 0600", perm)
 	}
 }
+
+func TestResolveOptionsEnvHermeticHomeAndTildeExpansion(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	ambientHome := filepath.Join(base, "ambient")
+	sandboxHome := filepath.Join(base, "sandbox")
+	xdgCustom := filepath.Join(base, "xdg-custom")
+	for _, dir := range []string{ambientHome, sandboxHome, xdgCustom} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+	}
+
+	t.Run("expand_user_with_env_posix_and_windows", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := config.ExpandUserWithEnv("~/nested/dir", map[string]string{"HOME": sandboxHome}, "linux")
+		if err != nil {
+			t.Fatalf("ExpandUserWithEnv(linux): %v", err)
+		}
+		if want := filepath.Join(sandboxHome, "nested", "dir"); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+
+		winHome := `C:\Users\tester`
+		gotWin, err := config.ExpandUserWithEnv(`~\cfg`, map[string]string{"USERPROFILE": winHome}, "windows")
+		if err != nil {
+			t.Fatalf("ExpandUserWithEnv(windows USERPROFILE): %v", err)
+		}
+		if want := filepath.Join(winHome, "cfg"); gotWin != want {
+			t.Errorf("got %q, want %q", gotWin, want)
+		}
+
+		gotDrive, err := config.ExpandUserWithEnv("~/cfg", map[string]string{"HOMEDRIVE": "D:", "HOMEPATH": `\home\u`}, "windows")
+		if err != nil {
+			t.Fatalf("ExpandUserWithEnv(windows HOMEDRIVE+HOMEPATH): %v", err)
+		}
+		if want := filepath.Join(`D:\home\u`, "cfg"); gotDrive != want {
+			t.Errorf("got %q, want %q", gotDrive, want)
+		}
+
+		if _, err := config.ExpandUserWithEnv("~/cfg", map[string]string{}, "linux"); err == nil {
+			t.Errorf("expected error expanding '~' with empty explicit env")
+		}
+	})
+
+	t.Run("resolve_optional_home_dir_with_env", func(t *testing.T) {
+		t.Parallel()
+
+		empty, err := config.ResolveOptionalHomeDirWithEnv("", map[string]string{"HOME": sandboxHome}, "linux")
+		if err != nil || empty != "" {
+			t.Fatalf("ResolveOptionalHomeDirWithEnv('') = (%q, %v), want ('', nil)", empty, err)
+		}
+		got, err := config.ResolveOptionalHomeDirWithEnv("~/sub", map[string]string{"HOME": sandboxHome}, "linux")
+		if err != nil {
+			t.Fatalf("ResolveOptionalHomeDirWithEnv('~/sub'): %v", err)
+		}
+		resolvedSandbox, err := fsutil.ResolveExistingPrefix(sandboxHome)
+		if err != nil {
+			t.Fatalf("ResolveExistingPrefix: %v", err)
+		}
+		if want := filepath.Join(resolvedSandbox, "sub"); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("custom_home_differs_from_env_home_masks_ambient_xdg", func(t *testing.T) {
+		t.Parallel()
+
+		opts := config.ResolveOptions{
+			HomeDir: sandboxHome,
+			Env: map[string]string{
+				"HOME":            ambientHome,
+				"XDG_CONFIG_HOME": filepath.Join(ambientHome, ".config"),
+				"XDG_STATE_HOME":  filepath.Join(ambientHome, ".local", "state"),
+			},
+			Platform: "linux",
+		}
+		resolvedSandbox, err := fsutil.ResolveExistingPrefix(sandboxHome)
+		if err != nil {
+			t.Fatalf("ResolveExistingPrefix: %v", err)
+		}
+		ucPath, err := config.UserConfigPath(opts)
+		if err != nil {
+			t.Fatalf("UserConfigPath: %v", err)
+		}
+		if want := filepath.Join(resolvedSandbox, ".config", "maldrek", config.UserConfigFilename); ucPath != want {
+			t.Errorf("UserConfigPath = %q, want %q", ucPath, want)
+		}
+		stateBase, err := config.ExternalStateBase(opts)
+		if err != nil {
+			t.Fatalf("ExternalStateBase: %v", err)
+		}
+		if want := filepath.Join(resolvedSandbox, ".local", "state"); stateBase != want {
+			t.Errorf("ExternalStateBase = %q, want %q", stateBase, want)
+		}
+	})
+
+	t.Run("home_matches_env_home_honors_xdg_config_home", func(t *testing.T) {
+		t.Parallel()
+
+		opts := config.ResolveOptions{
+			HomeDir: sandboxHome,
+			Env: map[string]string{
+				"HOME":            sandboxHome,
+				"XDG_CONFIG_HOME": xdgCustom,
+			},
+			Platform: "linux",
+		}
+		ucPath, err := config.UserConfigPath(opts)
+		if err != nil {
+			t.Fatalf("UserConfigPath: %v", err)
+		}
+		if want := filepath.Join(xdgCustom, "maldrek", config.UserConfigFilename); ucPath != want {
+			t.Errorf("UserConfigPath = %q, want %q", ucPath, want)
+		}
+	})
+
+	t.Run("partial_env_without_home_honors_explicit_xdg", func(t *testing.T) {
+		t.Parallel()
+
+		opts := config.ResolveOptions{
+			HomeDir: sandboxHome,
+			Env: map[string]string{
+				"XDG_CONFIG_HOME": xdgCustom,
+			},
+			Platform: "linux",
+		}
+		ucPath, err := config.UserConfigPath(opts)
+		if err != nil {
+			t.Fatalf("UserConfigPath: %v", err)
+		}
+		if want := filepath.Join(xdgCustom, "maldrek", config.UserConfigFilename); ucPath != want {
+			t.Errorf("UserConfigPath = %q, want %q", ucPath, want)
+		}
+	})
+
+	t.Run("external_state_dir_expands_tilde_with_env", func(t *testing.T) {
+		t.Parallel()
+
+		envRepo := filepath.Join(sandboxHome, "tilde-repo")
+		ambRepo := filepath.Join(ambientHome, "tilde-repo")
+		if err := os.MkdirAll(envRepo, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(ambRepo, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		gotEnv, err := config.ExternalStateDir("~/tilde-repo", config.ResolveOptions{
+			Env:      map[string]string{"HOME": sandboxHome},
+			Platform: "linux",
+		})
+		if err != nil {
+			t.Fatalf("ExternalStateDir(~/tilde-repo, sandbox env): %v", err)
+		}
+		gotDirect, err := config.ExternalStateDir(envRepo, config.ResolveOptions{
+			Env:      map[string]string{"HOME": sandboxHome},
+			Platform: "linux",
+		})
+		if err != nil {
+			t.Fatalf("ExternalStateDir(envRepo, sandbox env): %v", err)
+		}
+		if gotEnv != gotDirect {
+			t.Errorf("ExternalStateDir(~/tilde-repo) = %q, want %q (matching expanded env home)", gotEnv, gotDirect)
+		}
+		resolvedSandbox, err := fsutil.ResolveExistingPrefix(sandboxHome)
+		if err != nil {
+			t.Fatalf("ResolveExistingPrefix: %v", err)
+		}
+		if !strings.HasPrefix(gotEnv, resolvedSandbox) {
+			t.Errorf("expected state dir under sandboxHome %q, got %q", resolvedSandbox, gotEnv)
+		}
+	})
+
+	t.Run("exclude_paths_tilde_expands_with_env_when_home_empty", func(t *testing.T) {
+		t.Parallel()
+
+		exclDir := filepath.Join(sandboxHome, "excluded")
+		if err := os.MkdirAll(exclDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		userCfgDir := filepath.Join(sandboxHome, ".config", "maldrek")
+		if err := os.MkdirAll(userCfgDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		userCfgPath := filepath.Join(userCfgDir, config.UserConfigFilename)
+		if err := os.WriteFile(userCfgPath, []byte("[maldrek.projectless]\nexclude_paths = [\"~/excluded\"]\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := config.ResolveWithSources(context.Background(), exclDir, config.LoadOptions{
+			Env:      map[string]string{"HOME": sandboxHome, "USERPROFILE": sandboxHome},
+			Platform: "linux",
+		})
+		if err != nil {
+			t.Fatalf("ResolveWithSources(excluded, empty HomeDir, Env): %v", err)
+		}
+		if res.Config.Mode != config.ModeExcluded {
+			t.Errorf("expected ModeExcluded for ~/excluded under explicit Env, got %q", res.Config.Mode)
+		}
+	})
+}
+
+func TestLookupEnvHome(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		env      map[string]string
+		platform string
+		want     string
+	}{
+		{
+			name:     "nil_env",
+			env:      nil,
+			platform: "linux",
+			want:     "",
+		},
+		{
+			name:     "empty_env",
+			env:      map[string]string{},
+			platform: "windows",
+			want:     "",
+		},
+		{
+			name:     "posix_home_trimmed",
+			env:      map[string]string{"HOME": "  /home/alice  ", "USERPROFILE": `C:\Users\alice`},
+			platform: "linux",
+			want:     "/home/alice",
+		},
+		{
+			name:     "windows_prefers_userprofile_over_home_and_drive",
+			env:      map[string]string{"USERPROFILE": `  C:\Users\win  `, "HOME": "/unix", "HOMEDRIVE": "D:", "HOMEPATH": `\Alt`},
+			platform: "windows",
+			want:     `C:\Users\win`,
+		},
+		{
+			name:     "windows_falls_back_to_home",
+			env:      map[string]string{"USERPROFILE": "   ", "HOME": "  /unix  ", "HOMEDRIVE": "D:", "HOMEPATH": `\Alt`},
+			platform: "windows",
+			want:     "/unix",
+		},
+		{
+			name:     "windows_falls_back_to_homedrive_homepath",
+			env:      map[string]string{"HOMEDRIVE": " D: ", "HOMEPATH": ` \home\u `},
+			platform: "windows",
+			want:     `D:\home\u`,
+		},
+		{
+			name:     "windows_ignores_incomplete_homedrive",
+			env:      map[string]string{"HOMEDRIVE": "D:", "HOMEPATH": "   "},
+			platform: "windows",
+			want:     "",
+		},
+	}
+	for _, tc := range cases {
+		if got := config.LookupEnvHome(tc.env, tc.platform); got != tc.want {
+			t.Errorf("%s: LookupEnvHome = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	// Empty platform defaults to runtime.GOOS.
+	if runtime.GOOS == "windows" {
+		if got := config.LookupEnvHome(map[string]string{"USERPROFILE": `C:\Def`}, ""); got != `C:\Def` {
+			t.Errorf("default platform windows: got %q, want %q", got, `C:\Def`)
+		}
+	} else {
+		if got := config.LookupEnvHome(map[string]string{"HOME": "/def/home"}, ""); got != "/def/home" {
+			t.Errorf("default platform posix: got %q, want %q", got, "/def/home")
+		}
+	}
+}
+
+func TestFindRepoRootWithEnv(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	envHome := filepath.Join(tmp, "env-home-sentinel")
+	repo := filepath.Join(envHome, "proj")
+	sub := filepath.Join(repo, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"light\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantRepo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		wantRepo = filepath.Clean(repo)
+	}
+
+	// POSIX HOME expansion walks upward to .maldrek.toml.
+	posixEnv := map[string]string{"HOME": envHome}
+	got, err := config.FindRepoRootWithEnv("~/proj/sub", posixEnv, "linux")
+	if err != nil {
+		t.Fatalf("FindRepoRootWithEnv(posix) error: %v", err)
+	}
+	if filepath.Clean(got) != filepath.Clean(wantRepo) {
+		t.Fatalf("FindRepoRootWithEnv(posix) = %q, want %q", got, wantRepo)
+	}
+
+	// Windows USERPROFILE expansion walks upward to .maldrek.toml.
+	winEnv := map[string]string{"USERPROFILE": envHome}
+	gotWin, err := config.FindRepoRootWithEnv("~/proj/sub", winEnv, "windows")
+	if err != nil {
+		t.Fatalf("FindRepoRootWithEnv(windows) error: %v", err)
+	}
+	if filepath.Clean(gotWin) != filepath.Clean(wantRepo) {
+		t.Fatalf("FindRepoRootWithEnv(windows) = %q, want %q", gotWin, wantRepo)
+	}
+
+	// .git boundary stops upward walk before parent .maldrek.toml.
+	parentRepo := filepath.Join(envHome, "parent")
+	nestedGit := filepath.Join(parentRepo, "child")
+	nestedSub := filepath.Join(nestedGit, "deep")
+	if err := os.MkdirAll(filepath.Join(nestedGit, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(nestedSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(parentRepo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"light\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantNested, err := filepath.EvalSymlinks(nestedSub)
+	if err != nil {
+		wantNested = filepath.Clean(nestedSub)
+	}
+	gotNested, err := config.FindRepoRootWithEnv("~/parent/child/deep", posixEnv, "linux")
+	if err != nil {
+		t.Fatalf("FindRepoRootWithEnv(.git boundary) error: %v", err)
+	}
+	if filepath.Clean(gotNested) != filepath.Clean(wantNested) {
+		t.Fatalf("FindRepoRootWithEnv(.git boundary) = %q, want %q", gotNested, wantNested)
+	}
+
+	// Empty non-nil env fails closed instead of falling back to host HOME.
+	if _, err := config.FindRepoRootWithEnv("~/proj/sub", map[string]string{}, "linux"); err == nil {
+		t.Fatal("expected FindRepoRootWithEnv to fail closed when explicit env omits HOME")
+	}
+}

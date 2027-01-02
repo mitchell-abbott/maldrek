@@ -1029,7 +1029,7 @@ func resolveGlobalInstallEnv(opts InstallGlobalOptions) (*globalInstallEnv, erro
 
 	var home string
 	if opts.HomeDir != "" {
-		expanded, err := config.ExpandUser(opts.HomeDir)
+		expanded, err := config.ExpandUserWithEnv(opts.HomeDir, opts.Env, plat)
 		if err != nil {
 			return nil, err
 		}
@@ -1039,9 +1039,16 @@ func resolveGlobalInstallEnv(opts InstallGlobalOptions) (*globalInstallEnv, erro
 		}
 		home = resolved
 	} else {
-		rawHome, err := os.UserHomeDir()
-		if err != nil {
-			return nil, err
+		var rawHome string
+		if opts.Env != nil {
+			rawHome = config.LookupEnvHome(opts.Env, plat)
+		}
+		if rawHome == "" {
+			var err error
+			rawHome, err = os.UserHomeDir()
+			if err != nil {
+				return nil, err
+			}
 		}
 		resolved, err := fsutil.ResolveExistingPrefix(rawHome)
 		if err != nil {
@@ -1083,7 +1090,7 @@ func collectManagedUninstallSkills(env *globalInstallEnv) ([]string, error) {
 		}
 	}
 	if env.explicitKitRoot != "" {
-		expanded, err := config.ExpandUser(env.explicitKitRoot)
+		expanded, err := config.ExpandUserWithEnv(env.explicitKitRoot, env.resolveOpts.Env, env.plat)
 		if err != nil {
 			return nil, err
 		}
@@ -1252,7 +1259,7 @@ func runGlobalUninstall(env *globalInstallEnv, opts InstallGlobalOptions) ([]Ins
 func resolveGlobalKitSource(env *globalInstallEnv) (*globalKitSource, error) {
 	switch {
 	case env.explicitKitRoot != "":
-		expanded, err := config.ExpandUser(env.explicitKitRoot)
+		expanded, err := config.ExpandUserWithEnv(env.explicitKitRoot, env.resolveOpts.Env, env.plat)
 		if err != nil {
 			return nil, err
 		}

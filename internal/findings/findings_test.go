@@ -5480,3 +5480,64 @@ func TestFindingsMutationsPreserveMalformedTableRows(t *testing.T) {
 	}
 	assertPreserved("ArchiveFindings", allMalformed)
 }
+
+func TestFindingsOperationsHonorEnvTildeRepoRoot(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tmp := t.TempDir()
+	envHome := filepath.Join(tmp, "findings-env-home-sentinel")
+	if err := os.MkdirAll(envHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	repo := newFindingsTestRepo(t, ctx, envHome, "repo", installer.InitOptions{
+		Profile: strPtr("standard"),
+	})
+	initGitRepo(t, repo, "feat/findings-env-tilde")
+	env := map[string]string{
+		"HOME":            envHome,
+		"USERPROFILE":     envHome,
+		"XDG_CONFIG_HOME": filepath.Join(envHome, ".config"),
+		"APPDATA":         filepath.Join(envHome, ".config"),
+		"LOCALAPPDATA":    filepath.Join(envHome, ".local"),
+		"XDG_CACHE_HOME":  filepath.Join(envHome, ".cache"),
+		"XDG_STATE_HOME":  filepath.Join(envHome, ".local", "state"),
+	}
+	fixedNow := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+
+	if _, err := RecordFinding(ctx, "~/repo", RecordOptions{
+		FindingID: "F-ENV-1",
+		Status:    "Open",
+		Summary:   "Hermetic env tilde finding",
+		Branch:    strPtr("feat/findings-env-tilde"),
+		Env:       env,
+		Now:       &fixedNow,
+	}); err != nil {
+		t.Fatalf("RecordFinding(~/repo) error: %v", err)
+	}
+
+	listRes, err := ListFindings(ctx, "~/repo", ListOptions{
+		Env: env,
+	})
+	if err != nil {
+		t.Fatalf("ListFindings(~/repo) error: %v", err)
+	}
+	if listRes.OpenCount == 0 {
+		t.Fatalf("expected recorded finding under envHome repo, got %+v", listRes)
+	}
+
+	hygieneRes, err := CheckFindingsHygiene(ctx, "~/repo", HygieneOptions{
+		Env: env,
+	})
+	if err != nil {
+		t.Fatalf("CheckFindingsHygiene(~/repo) error: %v", err)
+	}
+	if hygieneRes == nil {
+		t.Fatal("expected non-nil HygieneReport")
+	}
+
+	// Empty non-nil env fails closed instead of falling back to host HOME.
+	if _, err := ListFindings(ctx, "~/repo", ListOptions{Env: map[string]string{}}); err == nil {
+		t.Fatal("expected ListFindings to fail closed when explicit env omits HOME")
+	}
+}

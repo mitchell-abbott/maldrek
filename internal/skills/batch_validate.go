@@ -167,7 +167,7 @@ func ValidateTailoredStoreBatch(
 	if rawRepo == "" {
 		rawRepo = "."
 	}
-	repoRoot, err := config.FindRepoRoot(rawRepo)
+	repoRoot, err := config.FindRepoRootWithEnv(rawRepo, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
@@ -217,9 +217,9 @@ func ValidateTailoredStoreBatch(
 		openErr    error
 	)
 	if opts.Storage == TailoredStorageRepo {
-		rootHandle, targetDir, openErr = openVerifiedRepoStoreRoot(repoRoot, cfg)
+		rootHandle, targetDir, openErr = openVerifiedRepoStoreRootWithEnv(repoRoot, cfg, opts.Env, opts.Platform)
 		if openErr != nil && targetDir == "" {
-			if resolvedDir, rerr := ResolveRepoSpecialistsDir(repoRoot, cfg); rerr == nil {
+			if _, _, resolvedDir, rerr := resolveRepoSpecialistsComponentsWithEnv(repoRoot, cfg, opts.Env, opts.Platform); rerr == nil {
 				targetDir = resolvedDir
 			} else if strings.TrimSpace(cfg.Specialists.RepoDir) != "" {
 				targetDir = filepath.Join(repoRoot, filepath.FromSlash(cfg.Specialists.RepoDir))
@@ -323,6 +323,8 @@ func ValidateTailoredStoreBatch(
 	// Build live repository context ONCE and reuse across all specialist entries.
 	pkt, err := InspectRepoContext(ctx, repoRoot, cfg, TailorContextOptions{
 		MaldrekVersion: opts.MaldrekVersion,
+		Env:            opts.Env,
+		Platform:       opts.Platform,
 	})
 	if err != nil {
 		return nil, err

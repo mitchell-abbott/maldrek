@@ -560,7 +560,7 @@ func LintNits(ctx context.Context, repoRoot string, opts LintOptions) (*LintResu
 		return nil, err
 	}
 
-	root, err := ResolveExistingRepoRoot(repoRoot)
+	root, err := ResolveExistingRepoRootWithEnv(repoRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
@@ -873,7 +873,7 @@ func ResolveNit(ctx context.Context, repoRoot string, opts ResolveOptions) (*Res
 		}
 	}
 
-	root, err := ResolveExistingRepoRoot(repoRoot)
+	root, err := ResolveExistingRepoRootWithEnv(repoRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}

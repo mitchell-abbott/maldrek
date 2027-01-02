@@ -645,6 +645,65 @@ func TestDetectGlobalHarnessesRespectsXDGAppDataHermesAndNeverCreatesDirs(t *tes
 	if runtime.GOOS != "windows" && slices.Contains(winHermes, "hermes") {
 		t.Errorf("expected POSIX HERMES_HOME to be rejected under simulated Platform: windows, got %v", winHermes)
 	}
+
+	t.Run("explicit_env_home_isolation_and_custom_home_masking", func(t *testing.T) {
+		t.Parallel()
+
+		envHome := filepath.Join(t.TempDir(), "env-home")
+		sandbox := filepath.Join(t.TempDir(), "sandbox-home")
+		outsideXDG := filepath.Join(t.TempDir(), "outside-xdg")
+		for _, dir := range []string{envHome, sandbox, outsideXDG} {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		envClaude := filepath.Join(envHome, ".claude", "skills")
+		if err := os.MkdirAll(envClaude, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		// (a) HomeDir: "" + explicit Env resolves strictly inside envHome (not host os.UserHomeDir()).
+		envMap := map[string]string{"HOME": envHome, "USERPROFILE": envHome}
+		gotPaths, err := harnesses.ResolvePaths("claude", config.ResolveOptions{Env: envMap, Platform: "linux"})
+		if err != nil {
+			t.Fatalf("ResolvePaths(empty HomeDir, explicit Env): %v", err)
+		}
+		resolvedEnvHome, err := filepath.EvalSymlinks(envHome)
+		if err != nil {
+			resolvedEnvHome = envHome
+		}
+		if want := filepath.Join(resolvedEnvHome, ".claude", "skills"); gotPaths.GlobalDir != want {
+			t.Errorf("ResolvePaths GlobalDir = %q, want %q", gotPaths.GlobalDir, want)
+		}
+		detected, err := harnesses.DetectGlobalHarnesses(config.ResolveOptions{Env: envMap, Platform: "linux"})
+		if err != nil {
+			t.Fatalf("DetectGlobalHarnesses(empty HomeDir, explicit Env): %v", err)
+		}
+		if !slices.Contains(detected, "claude") {
+			t.Errorf("expected claude detected under envHome, got %v", detected)
+		}
+
+		// (b) Custom HomeDir differing from envHome masks outside XDG_CONFIG_HOME.
+		resolvedSandbox, err := filepath.EvalSymlinks(sandbox)
+		if err != nil {
+			resolvedSandbox = sandbox
+		}
+		gotMasked, err := harnesses.ResolvePaths("opencode", config.ResolveOptions{
+			HomeDir: sandbox,
+			Env: map[string]string{
+				"HOME":            envHome,
+				"USERPROFILE":     envHome,
+				"XDG_CONFIG_HOME": outsideXDG,
+			},
+			Platform: "linux",
+		})
+		if err != nil {
+			t.Fatalf("ResolvePaths(custom HomeDir, outside XDG): %v", err)
+		}
+		if want := filepath.Join(resolvedSandbox, ".config", "opencode", "skills"); gotMasked.GlobalDir != want {
+			t.Errorf("masked opencode GlobalDir = %q, want %q", gotMasked.GlobalDir, want)
+		}
+	})
 }
 
 func TestDetectGlobalHarnessesAntigravitySpecificityAndDevinLegacyRoots(t *testing.T) {

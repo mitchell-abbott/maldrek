@@ -6483,3 +6483,115 @@ func TestCollectTestsDocTargetsSkipsSymlinkSubdirs(t *testing.T) {
 		t.Fatalf("got = %v, want [docs/tests.md] (symlink subdir must be skipped)", got)
 	}
 }
+
+func TestCheckBarResolveRepoRootAndRunCheckBarHonorInjectedEnv(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	tmp := t.TempDir()
+	envHome := filepath.Join(tmp, "checkbar-env-home-sentinel")
+	repo := filepath.Join(envHome, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resolvedEnvHome, err := filepath.EvalSymlinks(envHome)
+	if err != nil {
+		resolvedEnvHome = envHome
+	}
+	env := map[string]string{
+		"HOME":            resolvedEnvHome,
+		"USERPROFILE":     resolvedEnvHome,
+		"XDG_CONFIG_HOME": filepath.Join(resolvedEnvHome, ".config"),
+		"APPDATA":         filepath.Join(resolvedEnvHome, ".config"),
+		"LOCALAPPDATA":    filepath.Join(resolvedEnvHome, ".local"),
+		"XDG_CACHE_HOME":  filepath.Join(resolvedEnvHome, ".cache"),
+		"XDG_STATE_HOME":  filepath.Join(resolvedEnvHome, ".local", "state"),
+	}
+
+	initGitRepoTest(t, repo, "main")
+	// Write a minimal .maldrek.toml without [maldrek.workflow] so user config in envHome layers in cleanly.
+	minimalTOML := "[maldrek]\nprofile = \"standard\"\n\n[maldrek.git]\ndefault_branch = \"main\"\n\n[maldrek.docs]\ntests = \"docs/tests.md\"\n\n[maldrek.tests]\ncheck_doc_readers = false\n"
+	writeFileTest(t, repo, config.ConfigFilename, minimalTOML)
+	writeFileTest(t, repo, "docs/intent.md", "# Intent\n\nGoal.\n")
+	writeFileTest(t, repo, "docs/tests.md", "# Tests\n")
+	writeFileTest(t, repo, "README.md", "# Demo\n")
+	writeFileTest(t, repo, "docs/how-it-works.md", "# How It Works\n")
+	writeFileTest(t, repo, "app.go", "package app\n")
+	runGitTest(t, repo, "add", ".")
+	runGitTest(t, repo, "commit", "-m", "initial")
+	testutil.SetBranchPureFS(t, repo, "feat/checkbar-env")
+
+	// Write a user-config override inside envHome to verify RunCheckBar forwards opts.Env/Platform to config.ResolveWithSources.
+	userCfgDir := filepath.Join(resolvedEnvHome, ".config", "maldrek")
+	if err := os.MkdirAll(userCfgDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userCfgDir, "config.toml"), []byte("[maldrek.workflow]\nfindings_hygiene_mode = \"off\"\nnon_convergence_mode = \"off\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	resolvedRepo, err := ResolveRepoRootWithEnv("~/repo", env, "linux")
+	if err != nil {
+		t.Fatalf("ResolveRepoRootWithEnv(~/repo, env) error: %v", err)
+	}
+	if !strings.HasPrefix(resolvedRepo, resolvedEnvHome) {
+		t.Fatalf("ResolveRepoRootWithEnv = %q, want prefix %q", resolvedRepo, resolvedEnvHome)
+	}
+
+	if _, err := ResolveRepoRootWithEnv("~/repo", map[string]string{}, "linux"); err == nil {
+		t.Fatal("expected ResolveRepoRootWithEnv to fail closed when explicit env omits HOME/USERPROFILE")
+	}
+
+	// RunCheckBar without HomeDir must resolve ~/repo and user config strictly against opts.Env/Platform.
+	rep, err := RunCheckBar(ctx, "~/repo", Options{
+		Env:               env,
+		Platform:          "linux",
+		IncludePrescreens: Bool(false),
+	})
+	if err != nil {
+		t.Fatalf("RunCheckBar(~/repo, env) error: %v", err)
+	}
+	if !strings.HasPrefix(rep.RepoRoot, resolvedEnvHome) {
+		t.Fatalf("RunCheckBar.RepoRoot = %q, want prefix %q", rep.RepoRoot, resolvedEnvHome)
+	}
+	fhCheck := findCheck(t, rep.Checks, "findings_hygiene")
+	if !strings.Contains(fhCheck.Detail, "skipped by workflow.findings_hygiene_mode = off") {
+		t.Fatalf("findings_hygiene = %+v, want user config override from envHome (skipped by workflow.findings_hygiene_mode = off)", fhCheck)
+	}
+	if _, err := RunCheckBar(ctx, "~/repo", Options{
+		Env:               map[string]string{},
+		Platform:          "linux",
+		IncludePrescreens: Bool(false),
+	}); err == nil {
+		t.Fatal("expected RunCheckBar to fail closed when explicit env omits HOME/USERPROFILE")
+	}
+	if _, err := RunCheckBar(ctx, resolvedRepo, Options{
+		HomeDir:           "~/home",
+		Env:               map[string]string{},
+		Platform:          "linux",
+		IncludePrescreens: Bool(false),
+	}); err == nil {
+		t.Fatal("expected RunCheckBar to fail closed when HomeDir is tilde and explicit env omits HOME/USERPROFILE")
+	}
+
+	// RunFoldedBarGatesBatch honors opts.Env/Platform for ~/repo expansion.
+	cfgRes, err := config.ResolveWithSources(ctx, resolvedRepo, config.LoadOptions{
+		Env:      env,
+		Platform: "linux",
+	})
+	if err != nil {
+		t.Fatalf("config.ResolveWithSources: %v", err)
+	}
+	if _, err := RunFoldedBarGatesBatch(ctx, "~/repo", cfgRes.Config, FoldedBarGatesBatchOptions{
+		Env:      env,
+		Platform: "linux",
+	}); err != nil {
+		t.Fatalf("RunFoldedBarGatesBatch(~/repo, env) error: %v", err)
+	}
+	if _, err := RunFoldedBarGatesBatch(ctx, "~/repo", cfgRes.Config, FoldedBarGatesBatchOptions{
+		Env:      map[string]string{},
+		Platform: "linux",
+	}); err == nil {
+		t.Fatal("expected RunFoldedBarGatesBatch to fail closed when explicit env omits HOME/USERPROFILE")
+	}
+}

@@ -64,7 +64,7 @@ func resolveStoreLocation(repoRoot string, resolveOpts config.ResolveOptions) (s
 // enclosing .git root via pure-FS lookup. Project Mode never walks above
 // repoRoot so monorepo sub-project isolation is preserved.
 func resolveStoreLocationForMode(repoRoot string, mode string, resolveOpts config.ResolveOptions) (storeLocation, string, error) {
-	expandedRepo, err := config.ExpandUser(repoRoot)
+	expandedRepo, err := config.ExpandUserWithEnv(repoRoot, resolveOpts.Env, resolveOpts.Platform)
 	if err != nil {
 		return storeLocation{}, "", wrapReceiptError(err, "unable to expand repository root: %s", prescreens.RedactSecretsInText(err.Error()))
 	}

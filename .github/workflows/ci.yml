@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
@@ -35,32 +35,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-
-      - name: Add Windows Defender exclusions for Go and workspace paths
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          if (Get-Command Add-MpPreference -ErrorAction SilentlyContinue) {
-            try {
-              $goCache = (go env GOCACHE 2>$null | Out-String).Trim()
-              $goModCache = (go env GOMODCACHE 2>$null | Out-String).Trim()
-              $paths = @(
-                $env:GITHUB_WORKSPACE,
-                $env:RUNNER_TEMP,
-                $env:TEMP,
-                $goCache,
-                $goModCache
-              ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
-              foreach ($p in $paths) {
-                Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue
-              }
-              foreach ($proc in @("git.exe", "go.exe")) {
-                Add-MpPreference -ExclusionProcess $proc -ErrorAction SilentlyContinue
-              }
-            } catch {
-              Write-Output "Skipping Windows Defender exclusions: $($_.Exception.Message)"
-            }
-          }
 
       - name: Verify go.mod / go.sum integrity
         run: go mod verify
@@ -132,25 +106,6 @@ jobs:
       - name: Lint GitHub Actions workflows (actionlint)
         if: matrix.os == 'ubuntu-latest'
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-
-      - name: Check install.ps1 PowerShell AST syntax
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $parseErrors = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path install.ps1).Path,
-            [ref]$null,
-            [ref]$parseErrors
-          )
-          if ($null -ne $parseErrors -and $parseErrors.Count -gt 0) {
-            foreach ($err in $parseErrors) {
-              Write-Output "::error::install.ps1 parse error ($($err.Extent.StartLineNumber):$($err.Extent.StartColumnNumber)): $($err.Message)"
-            }
-            exit 1
-          }
-          Write-Output "Verified install.ps1 PowerShell AST syntax."
 
       # Run -race on ubuntu-latest (covers Linux/Unix packages; zero _darwin.go
       # files exist, and the !windows && !linux internal/fsutil/open_root_unix.go
@@ -226,53 +181,6 @@ jobs:
           if [ "$elapsed" -gt 180 ]; then
             echo "::warning::Go unit tests took ${elapsed}s (budget warning threshold: 180s)."
           fi
-
-      - name: Run Go unit tests (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          CGO_ENABLED: "0"
-        run: |
-          $sw = [System.Diagnostics.Stopwatch]::StartNew()
-          go test -count=1 -timeout 10m ./... 2>&1 | Tee-Object -Variable testLines
-          $rc = $LASTEXITCODE
-          $sw.Stop()
-          $elapsed = [int][Math]::Round($sw.Elapsed.TotalSeconds)
-          if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_STEP_SUMMARY)) {
-            $parsed = foreach ($entry in $testLines) {
-              $line = "$entry"
-              if ($line -match '^ok\s+(\S+)\s+([0-9]+(?:\.[0-9]+)?)s(?:\s|$)' -and $line -notmatch '\(cached\)') {
-                [pscustomobject]@{
-                  Package  = $Matches[1]
-                  Duration = [double]$Matches[2]
-                  Text     = $Matches[2]
-                }
-              }
-            }
-            $top = $parsed | Sort-Object -Property Duration -Descending | Select-Object -First 10
-            $summary = @(
-              "### Go unit tests (Windows)",
-              "",
-              "Total: ${elapsed}s",
-              "",
-              "| Package | Duration (s) |",
-              "| --- | ---: |"
-            )
-            foreach ($row in $top) {
-              $summary += "| ``$($row.Package)`` | $($row.Text) |"
-            }
-            $summary += ""
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ($summary -join "`n") -Encoding utf8
-          }
-          if ($rc -ne 0) {
-            exit $rc
-          }
-          if ($elapsed -gt 300) {
-            Write-Output "::error::Windows Go unit tests took ${elapsed}s, exceeding the 300s (5m) hard budget."
-            exit 1
-          } elseif ($elapsed -gt 180) {
-            Write-Output "::warning::Windows Go unit tests took ${elapsed}s (warning threshold: 180s; hard limit: 300s)."
-          }
 
       - name: Build static binary, run dogfood gates, and smoke-check (Unix)
         if: runner.os != 'Windows'
@@ -360,8 +268,190 @@ jobs:
             printf '%s\n' "$install_json" | jq -e '.ok == true and .dry_run == true' >/dev/null
           )
 
+  go-test-windows-shard:
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [cli, core]
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Add Windows Defender exclusions for Go and workspace paths
+        shell: pwsh
+        run: |
+          if (Get-Command Add-MpPreference -ErrorAction SilentlyContinue) {
+            $goCache = (go env GOCACHE 2>$null | Out-String).Trim()
+            $goModCache = (go env GOMODCACHE 2>$null | Out-String).Trim()
+            $paths = @(
+              $env:GITHUB_WORKSPACE,
+              $env:RUNNER_TEMP,
+              $env:TEMP,
+              $goCache,
+              $goModCache
+            ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+            foreach ($p in $paths) {
+              try {
+                Add-MpPreference -ExclusionPath $p -ErrorAction Stop
+                Write-Output "Added Defender path exclusion: $p"
+              } catch {
+                Write-Output "Skipped Defender path exclusion '$p': $($_.Exception.Message)"
+              }
+            }
+            foreach ($proc in @("git.exe", "go.exe", "sh.exe", "bash.exe")) {
+              try {
+                Add-MpPreference -ExclusionProcess $proc -ErrorAction Stop
+                Write-Output "Added Defender process exclusion: $proc"
+              } catch {
+                Write-Output "Skipped Defender process exclusion '$proc': $($_.Exception.Message)"
+              }
+            }
+          } else {
+            Write-Output "Add-MpPreference unavailable; skipping Windows Defender exclusions."
+          }
+
+      - name: Verify go.mod / go.sum integrity
+        run: go mod verify
+
+      - name: Run go vet
+        env:
+          CGO_ENABLED: "0"
+        run: go vet ./...
+
+      - name: Check install.ps1 PowerShell AST syntax
+        if: matrix.shard == 'cli'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $parseErrors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path install.ps1).Path,
+            [ref]$null,
+            [ref]$parseErrors
+          )
+          if ($null -ne $parseErrors -and $parseErrors.Count -gt 0) {
+            foreach ($err in $parseErrors) {
+              Write-Output "::error::install.ps1 parse error ($($err.Extent.StartLineNumber):$($err.Extent.StartColumnNumber)): $($err.Message)"
+            }
+            exit 1
+          }
+          Write-Output "Verified install.ps1 PowerShell AST syntax."
+
+      - name: "Run Go unit tests (Windows — shard: cli)"
+        if: matrix.shard == 'cli'
+        shell: pwsh
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          go test -count=1 -timeout 10m ./internal/cli 2>&1 | Tee-Object -Variable testLines
+          $rc = $LASTEXITCODE
+          $sw.Stop()
+          $elapsed = [int][Math]::Round($sw.Elapsed.TotalSeconds)
+          if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_STEP_SUMMARY)) {
+            $parsed = foreach ($entry in $testLines) {
+              $line = "$entry"
+              if ($line -match '^ok\s+(\S+)\s+([0-9]+(?:\.[0-9]+)?)s(?:\s|$)' -and $line -notmatch '\(cached\)') {
+                [pscustomobject]@{
+                  Package  = $Matches[1]
+                  Duration = [double]$Matches[2]
+                  Text     = $Matches[2]
+                }
+              }
+            }
+            $summary = @(
+              "### Go unit tests (Windows — shard: cli)",
+              "",
+              "Total: ${elapsed}s",
+              "",
+              "| Package | Duration (s) |",
+              "| --- | ---: |"
+            )
+            foreach ($row in $parsed) {
+              $summary += "| ``$($row.Package)`` | $($row.Text) |"
+            }
+            $summary += ""
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ($summary -join "`n") -Encoding utf8
+          }
+          if ($rc -ne 0) {
+            exit $rc
+          }
+          if ($elapsed -gt 300) {
+            Write-Output "::error::Windows Go unit tests (shard: cli) took ${elapsed}s, exceeding the 300s (5m) hard budget."
+            exit 1
+          } elseif ($elapsed -gt 180) {
+            Write-Output "::warning::Windows Go unit tests (shard: cli) took ${elapsed}s (warning threshold: 180s; hard limit: 300s)."
+          }
+
+      - name: "Run Go unit tests (Windows — shard: core)"
+        if: matrix.shard == 'core'
+        shell: pwsh
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          $pkgs = @(go list ./... | Where-Object { $_ -notmatch '/internal/cli$' })
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output "::error::go list ./... failed with exit code $LASTEXITCODE."
+            exit $LASTEXITCODE
+          }
+          if ($pkgs.Count -eq 0) {
+            Write-Output "::error::No packages matched core shard filter."
+            exit 1
+          }
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          go test -count=1 -timeout 10m @pkgs 2>&1 | Tee-Object -Variable testLines
+          $rc = $LASTEXITCODE
+          $sw.Stop()
+          $elapsed = [int][Math]::Round($sw.Elapsed.TotalSeconds)
+          if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_STEP_SUMMARY)) {
+            $parsed = foreach ($entry in $testLines) {
+              $line = "$entry"
+              if ($line -match '^ok\s+(\S+)\s+([0-9]+(?:\.[0-9]+)?)s(?:\s|$)' -and $line -notmatch '\(cached\)') {
+                [pscustomobject]@{
+                  Package  = $Matches[1]
+                  Duration = [double]$Matches[2]
+                  Text     = $Matches[2]
+                }
+              }
+            }
+            $top = $parsed | Sort-Object -Property Duration -Descending | Select-Object -First 10
+            $summary = @(
+              "### Go unit tests (Windows — shard: core)",
+              "",
+              "Total: ${elapsed}s",
+              "",
+              "| Package | Duration (s) |",
+              "| --- | ---: |"
+            )
+            foreach ($row in $top) {
+              $summary += "| ``$($row.Package)`` | $($row.Text) |"
+            }
+            $summary += ""
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ($summary -join "`n") -Encoding utf8
+          }
+          if ($rc -ne 0) {
+            exit $rc
+          }
+          if ($elapsed -gt 300) {
+            Write-Output "::error::Windows Go unit tests (shard: core) took ${elapsed}s, exceeding the 300s (5m) hard budget."
+            exit 1
+          } elseif ($elapsed -gt 180) {
+            Write-Output "::warning::Windows Go unit tests (shard: core) took ${elapsed}s (warning threshold: 180s; hard limit: 300s)."
+          }
+
       - name: Build static binary, run dogfood gates, and smoke-check (Windows)
-        if: runner.os == 'Windows'
+        if: matrix.shard == 'cli'
         shell: pwsh
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -537,3 +627,23 @@ jobs:
             }
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $smokeRoot, $bin
           }
+
+  go-test-windows:
+    name: go-test (windows-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    needs: [go-test-windows-shard]
+    if: always()
+    steps:
+      - name: Require all Windows test shards to succeed
+        shell: bash
+        env:
+          SHARD_RESULT: ${{ needs.go-test-windows-shard.result }}
+        run: |
+          set -euo pipefail
+          echo "go-test-windows-shard result: ${SHARD_RESULT}"
+          if [ "$SHARD_RESULT" != "success" ]; then
+            echo "::error::Windows test shards did not succeed (result: ${SHARD_RESULT})."
+            exit 1
+          fi

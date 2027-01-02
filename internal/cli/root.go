@@ -22,6 +22,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/doctor"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
@@ -39,9 +40,47 @@ type App struct {
 	Stdin                      io.Reader
 	Stdout                     io.Writer
 	Stderr                     io.Writer
+	Env                        map[string]string
 	SyncDriftChecker           SyncDriftChecker
 	UpdateChecker              doctor.UpdateCheckFunc
 	CompactUpdateNoticeChecker hooks.UpdateNoticeFunc
+}
+
+func (a *App) envMap() map[string]string {
+	if a == nil {
+		return nil
+	}
+	return a.Env
+}
+
+func (a *App) envLookup(key string) string {
+	if a != nil && a.Env != nil {
+		return a.Env[key]
+	}
+	return os.Getenv(key)
+}
+
+func (a *App) resolveHomeFlag(homeFlag string) (string, error) {
+	return config.ResolveOptionalHomeDirWithEnv(homeFlag, a.envMap(), "")
+}
+
+func (a *App) resolvePathFlag(pathFlag string) (string, error) {
+	if pathFlag == "" {
+		return "", nil
+	}
+	expanded, err := config.ExpandUserWithEnv(pathFlag, a.envMap(), "")
+	if err != nil {
+		return "", err
+	}
+	return fsutil.ResolveExistingPrefix(expanded)
+}
+
+func (a *App) resolveOpts(homeDir string) config.ResolveOptions {
+	return config.ResolveOptions{HomeDir: homeDir, Env: a.envMap()}
+}
+
+func (a *App) loadOpts(homeDir string) config.LoadOptions {
+	return config.LoadOptions{HomeDir: homeDir, Env: a.envMap()}
 }
 
 // NewApp constructs an App bound to stdout and stderr with live sync-drift checking enabled.
@@ -73,31 +112,38 @@ func Run(args []string, stdout, stderr io.Writer) int {
 // version, dry-run, uninstall-repo, or install-global), it silently heals
 // legacy user-level installations only when legacy artifacts or hooks exist.
 func RunWithProgram(argv0 string, args []string, stdout, stderr io.Writer) int {
+	return NewApp(stdout, stderr).RunWithProgram(argv0, args)
+}
+
+// RunWithProgram executes the Maldrek CLI with argv0 and args on this App,
+// honoring injected I/O streams and Env overrides.
+func (a *App) RunWithProgram(argv0 string, args []string) int {
 	parsed := parseLegacyInvocationArgs(args)
 	if hooks.IsLegacyInvocation(argv0) {
 		if parsed.shouldHeal {
 			healOpts := hooks.LegacyHealOptions{
 				HomeDir:  parsed.homeFlag,
-				RepoRoot: resolveLegacyHealRepoRootPureFS(parsed),
+				RepoRoot: resolveLegacyHealRepoRootPureFS(parsed, a.envMap()),
+				Env:      a.envMap(),
 			}
 			if hooks.HasLegacyUserArtifacts(healOpts) || (healOpts.RepoRoot != "" && hooks.HasLegacyGitHooks(healOpts.RepoRoot)) {
-				if _, err := hooks.HealLegacyUserInstallation(context.Background(), healOpts); err != nil && !parsed.asJSON && stderr != nil {
-					fmt.Fprintf(stderr, "WARN  legacy-heal  %s\n", sanitizeStderrError(err.Error()))
+				if _, err := hooks.HealLegacyUserInstallation(context.Background(), healOpts); err != nil && !parsed.asJSON && a.Stderr != nil {
+					fmt.Fprintf(a.Stderr, "WARN  legacy-heal  %s\n", sanitizeStderrError(err.Error()))
 				}
 			}
 		}
 	}
-	if parsed.shouldAutoMigrate && os.Getenv("MALDREK_NO_AUTO_MIGRATE") != "1" {
+	if parsed.shouldAutoMigrate && a.envLookup("MALDREK_NO_AUTO_MIGRATE") != "1" {
 		autoRepoRoot := ""
 		if parsed.sub != "sync" {
-			autoRepoRoot = resolveAutoMigrateRepoRootPureFS(parsed)
+			autoRepoRoot = resolveAutoMigrateRepoRootPureFS(parsed, a.envMap())
 		}
 		config.AutoMigratePersonalConfigs(config.AutoMigrateOptions{
-			ResolveOptions: config.ResolveOptions{HomeDir: parsed.homeFlag},
+			ResolveOptions: a.resolveOpts(parsed.homeFlag),
 			RepoRoot:       autoRepoRoot,
 		})
 	}
-	return NewApp(stdout, stderr).Execute(args)
+	return a.Execute(args)
 }
 
 type legacyInvocationArgs struct {
@@ -212,14 +258,17 @@ func parseLegacyInvocationArgs(args []string) legacyInvocationArgs {
 	return parsed
 }
 
-func resolveGitRepoRootPureFS(dir string) string {
+func resolveGitRepoRootPureFS(dir string, env map[string]string) string {
 	if strings.TrimSpace(dir) == "" {
 		return ""
+	}
+	if expanded, err := config.ExpandUserWithEnv(dir, env, ""); err == nil {
+		dir = expanded
 	}
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return ""
 	}
-	if root, err := config.FindRepoRoot(dir); err == nil && root != "" {
+	if root, err := config.FindRepoRootWithEnv(dir, env, ""); err == nil && root != "" {
 		if dirs := gitutil.ResolveGitControlDirsPureFS(root); dirs.GitRoot != "" {
 			return dirs.GitRoot
 		}
@@ -227,12 +276,12 @@ func resolveGitRepoRootPureFS(dir string) string {
 	return gitutil.ResolveGitControlDirsPureFS(dir).GitRoot
 }
 
-func resolveLegacyHealRepoRootPureFS(parsed legacyInvocationArgs) string {
+func resolveLegacyHealRepoRootPureFS(parsed legacyInvocationArgs, env map[string]string) string {
 	if parsed.repoFlag != "" {
-		return resolveGitRepoRootPureFS(parsed.repoFlag)
+		return resolveGitRepoRootPureFS(parsed.repoFlag, env)
 	}
 	for _, tok := range parsed.positional {
-		if root := resolveGitRepoRootPureFS(tok); root != "" {
+		if root := resolveGitRepoRootPureFS(tok, env); root != "" {
 			return root
 		}
 	}
@@ -240,22 +289,22 @@ func resolveLegacyHealRepoRootPureFS(parsed legacyInvocationArgs) string {
 		return ""
 	}
 	if wd, err := os.Getwd(); err == nil && wd != "" {
-		return resolveGitRepoRootPureFS(wd)
+		return resolveGitRepoRootPureFS(wd, env)
 	}
 	return ""
 }
 
-func resolveProjectModeRootPureFS(dir string) string {
+func resolveProjectModeRootPureFS(dir string, env map[string]string) string {
 	if strings.TrimSpace(dir) == "" {
 		return ""
 	}
-	if expanded, err := config.ExpandUser(dir); err == nil {
+	if expanded, err := config.ExpandUserWithEnv(dir, env, ""); err == nil {
 		dir = expanded
 	}
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return ""
 	}
-	root, err := config.FindRepoRoot(dir)
+	root, err := config.FindRepoRootWithEnv(dir, env, "")
 	if err != nil || root == "" {
 		return ""
 	}
@@ -266,12 +315,12 @@ func resolveProjectModeRootPureFS(dir string) string {
 	return root
 }
 
-func resolveAutoMigrateRepoRootPureFS(parsed legacyInvocationArgs) string {
+func resolveAutoMigrateRepoRootPureFS(parsed legacyInvocationArgs, env map[string]string) string {
 	if parsed.repoFlag != "" {
-		return resolveProjectModeRootPureFS(parsed.repoFlag)
+		return resolveProjectModeRootPureFS(parsed.repoFlag, env)
 	}
 	for _, tok := range parsed.positional {
-		if root := resolveProjectModeRootPureFS(tok); root != "" {
+		if root := resolveProjectModeRootPureFS(tok, env); root != "" {
 			return root
 		}
 	}
@@ -279,7 +328,7 @@ func resolveAutoMigrateRepoRootPureFS(parsed legacyInvocationArgs) string {
 		return ""
 	}
 	if wd, err := os.Getwd(); err == nil && wd != "" {
-		return resolveProjectModeRootPureFS(wd)
+		return resolveProjectModeRootPureFS(wd, env)
 	}
 	return ""
 }
@@ -799,32 +848,45 @@ func resolveRepoArg(args []string) string {
 	return "."
 }
 
-func resolveRepoRoot(args []string) (string, error) {
-	return config.FindRepoRoot(resolveRepoArg(args))
+func (a *App) resolveRepoRoot(args []string) (string, error) {
+	expandedRepo, err := config.ExpandUserWithEnv(resolveRepoArg(args), a.envMap(), "")
+	if err != nil {
+		return "", err
+	}
+	return config.FindRepoRootWithEnv(expandedRepo, a.envMap(), "")
 }
 
-func resolveRepoArgAndHome(args []string, homeFlag string) (repoArg, homeDir string, err error) {
-	homeDir, err = resolveHomeFlag(homeFlag)
+func (a *App) resolveRepoArgAndHome(args []string, homeFlag string) (repoArg, homeDir string, err error) {
+	homeDir, err = a.resolveHomeFlag(homeFlag)
 	if err != nil {
 		return "", "", err
 	}
-	return resolveRepoArg(args), homeDir, nil
-}
-
-func resolveHomeAndRepoFromArg(repoArg, homeFlag string) (homeDir, repo string, err error) {
-	homeDir, err = resolveHomeFlag(homeFlag)
+	rawRepo := resolveRepoArg(args)
+	expandedRepo, err := config.ExpandUserWithEnv(rawRepo, a.envMap(), "")
 	if err != nil {
 		return "", "", err
 	}
-	repo, err = config.FindRepoRoot(repoArg)
+	return expandedRepo, homeDir, nil
+}
+
+func (a *App) resolveHomeAndRepoFromArg(repoArg, homeFlag string) (homeDir, repo string, err error) {
+	homeDir, err = a.resolveHomeFlag(homeFlag)
+	if err != nil {
+		return "", "", err
+	}
+	expandedRepo, err := config.ExpandUserWithEnv(repoArg, a.envMap(), "")
+	if err != nil {
+		return "", "", err
+	}
+	repo, err = config.FindRepoRootWithEnv(expandedRepo, a.envMap(), "")
 	if err != nil {
 		return "", "", err
 	}
 	return homeDir, repo, nil
 }
 
-func resolveHomeAndRepo(args []string, homeFlag string) (homeDir, repo string, err error) {
-	return resolveHomeAndRepoFromArg(resolveRepoArg(args), homeFlag)
+func (a *App) resolveHomeAndRepo(args []string, homeFlag string) (homeDir, repo string, err error) {
+	return a.resolveHomeAndRepoFromArg(resolveRepoArg(args), homeFlag)
 }
 
 type homeJSONFlags struct {
@@ -874,7 +936,7 @@ func (a *App) newRepoCommand(
 		Short: short,
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			repo, err := resolveRepoRoot(args)
+			repo, err := a.resolveRepoRoot(args)
 			if err != nil {
 				return a.emitError(errName, err, *asJSON)
 			}
@@ -908,7 +970,7 @@ func (a *App) newRepoHomeCommand(
 	common *homeJSONFlags,
 	run func(cmd *cobra.Command, homeDir, repo string) error,
 ) *cobra.Command {
-	return a.newResolvedPairCommand(use, short, errName, common, resolveHomeAndRepo, run)
+	return a.newResolvedPairCommand(use, short, errName, common, a.resolveHomeAndRepo, run)
 }
 
 func (a *App) newRepoArgHomeCommand(
@@ -916,7 +978,7 @@ func (a *App) newRepoArgHomeCommand(
 	common *homeJSONFlags,
 	run func(cmd *cobra.Command, repoArg, homeDir string) error,
 ) *cobra.Command {
-	return a.newResolvedPairCommand(use, short, errName, common, resolveRepoArgAndHome, run)
+	return a.newResolvedPairCommand(use, short, errName, common, a.resolveRepoArgAndHome, run)
 }
 
 func nonNilStrings(s []string) []string {

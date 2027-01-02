@@ -468,6 +468,7 @@ type SweepOptions struct {
 	ContextTokens         *int
 	MaxBytes              *int
 	Env                   map[string]string
+	Platform              string
 	Now                   *time.Time
 }
 
@@ -1016,17 +1017,19 @@ func validateBaseRef(ref, label string) (string, error) {
 	return validRef, nil
 }
 
-func resolveSweepRepoRoot(repoRoot string) (string, error) {
-	root, err := checkbar.ResolveRepoRoot(repoRoot)
+func resolveSweepRepoRoot(repoRoot string, env map[string]string, platform string) (string, error) {
+	root, err := checkbar.ResolveRepoRootWithEnv(repoRoot, env, platform)
 	if err != nil {
 		return "", wrapCheckBarError(err)
 	}
 	return root, nil
 }
 
-func loadSweepConfig(ctx context.Context, rootPre, resolvedHome string) (*config.Config, error) {
+func loadSweepConfig(ctx context.Context, rootPre, resolvedHome string, env map[string]string, platform string) (*config.Config, error) {
 	resolvedCfg, err := config.ResolveWithSources(ctx, rootPre, config.LoadOptions{
-		HomeDir: resolvedHome,
+		HomeDir:  resolvedHome,
+		Env:      env,
+		Platform: platform,
 	})
 	if err != nil {
 		return nil, err
@@ -1040,8 +1043,8 @@ func loadSweepConfig(ctx context.Context, rootPre, resolvedHome string) (*config
 	return cfg, nil
 }
 
-func resolveRepoAndGitRoot(ctx context.Context, repoRoot string) (root, gitToplevel, repoSubpath, scope string, caseInsensitive bool, err error) {
-	root, err = resolveSweepRepoRoot(repoRoot)
+func resolveRepoAndGitRoot(ctx context.Context, repoRoot string, env map[string]string, platform string) (root, gitToplevel, repoSubpath, scope string, caseInsensitive bool, err error) {
+	root, err = resolveSweepRepoRoot(repoRoot, env, platform)
 	if err != nil {
 		return "", "", "", "", false, err
 	}
@@ -1076,22 +1079,22 @@ func resolveRepoAndGitRoot(ctx context.Context, repoRoot string) (root, gitTople
 	return root, gitToplevel, repoSubpath, scope, caseInsensitive, nil
 }
 
-func resolveOptionalHomeDir(homeDir string) (string, error) {
-	resolved, err := config.ResolveOptionalHomeDir(homeDir)
+func resolveOptionalHomeDir(homeDir string, env map[string]string, platform string) (string, error) {
+	resolved, err := config.ResolveOptionalHomeDirWithEnv(homeDir, env, platform)
 	if err != nil {
 		return "", &SweepPrepError{Msg: err.Error(), Err: err}
 	}
 	return resolved, nil
 }
 
-func resolveSweepHomeDirs(homeDir, skillsHome string) (string, string, error) {
-	resolvedHome, err := resolveOptionalHomeDir(homeDir)
+func resolveSweepHomeDirs(homeDir, skillsHome string, env map[string]string, platform string) (string, string, error) {
+	resolvedHome, err := resolveOptionalHomeDir(homeDir, env, platform)
 	if err != nil {
 		return "", "", err
 	}
 	resolvedSkillsHome := resolvedHome
 	if skillsHome != "" {
-		resolvedSkillsHome, err = resolveOptionalHomeDir(skillsHome)
+		resolvedSkillsHome, err = resolveOptionalHomeDir(skillsHome, env, platform)
 		if err != nil {
 			return "", "", err
 		}
@@ -1181,6 +1184,7 @@ func runFoldedBarGateChecksWithResolvedGit(
 	homeDir string,
 	currentBranch string,
 	env map[string]string,
+	platform string,
 ) ([]checks.CheckResult, error) {
 	batchRes, err := checkbar.RunFoldedBarGatesBatch(ctx, repoRoot, cfg, checkbar.FoldedBarGatesBatchOptions{
 		AllowProtected: allowProtected,
@@ -1189,6 +1193,7 @@ func runFoldedBarGateChecksWithResolvedGit(
 		HomeDir:        homeDir,
 		CurrentBranch:  currentBranch,
 		Env:            env,
+		Platform:       platform,
 	})
 	if err != nil {
 		return nil, wrapCheckBarError(err)
@@ -1255,81 +1260,6 @@ func resolveSweepNonConvergenceCheckWithMode(nc checks.CheckResult, ack bool, mo
 	}
 }
 
-func runPreSweepChecks(
-	ctx context.Context,
-	repoRoot string,
-	cfg *config.Config,
-	branch string,
-	effectiveBase string,
-	dirty bool,
-	dirtyFiles []string,
-	allowProtected bool,
-	ackNonConvergence bool,
-	homeDir string,
-	diskUsageFn doctor.DiskUsageFunc,
-	baselineMode bool,
-	explicitBaseRef *string,
-) ([]checks.CheckResult, error) {
-	results, _, err := runPreSweepChecksWithResolvedGit(
-		ctx,
-		repoRoot,
-		cfg,
-		branch,
-		effectiveBase,
-		dirty,
-		dirtyFiles,
-		allowProtected,
-		false,
-		ackNonConvergence,
-		homeDir,
-		"",
-		diskUsageFn,
-		baselineMode,
-		explicitBaseRef,
-		nil,
-	)
-	return results, err
-}
-
-func runPreSweepChecksWithResolvedGit(
-	ctx context.Context,
-	repoRoot string,
-	cfg *config.Config,
-	branch string,
-	effectiveBase string,
-	dirty bool,
-	dirtyFiles []string,
-	allowProtected bool,
-	allowDirty bool,
-	ackNonConvergence bool,
-	homeDir string,
-	resolvedDiffBase string,
-	diskUsageFn doctor.DiskUsageFunc,
-	baselineMode bool,
-	explicitBaseRef *string,
-	resolvedGitIn *checkbar.ResolvedGitInput,
-) ([]checks.CheckResult, []findings.NonConvergenceWarning, error) {
-	return runPreSweepChecksWithEnv(
-		ctx,
-		repoRoot,
-		cfg,
-		branch,
-		effectiveBase,
-		dirty,
-		dirtyFiles,
-		allowProtected,
-		allowDirty,
-		ackNonConvergence,
-		homeDir,
-		nil,
-		resolvedDiffBase,
-		diskUsageFn,
-		baselineMode,
-		explicitBaseRef,
-		resolvedGitIn,
-	)
-}
-
 func runPreSweepChecksWithEnv(
 	ctx context.Context,
 	repoRoot string,
@@ -1343,6 +1273,7 @@ func runPreSweepChecksWithEnv(
 	ackNonConvergence bool,
 	homeDir string,
 	env map[string]string,
+	platform string,
 	resolvedDiffBase string,
 	diskUsageFn doctor.DiskUsageFunc,
 	baselineMode bool,
@@ -1350,9 +1281,9 @@ func runPreSweepChecksWithEnv(
 	resolvedGitIn *checkbar.ResolvedGitInput,
 ) ([]checks.CheckResult, []findings.NonConvergenceWarning, error) {
 	results := make([]checks.CheckResult, 0, 16)
-	results = append(results, doctor.CheckDiskSpaceWithOptions(repoRoot, cfg, nil, diskUsageFn))
+	results = append(results, doctor.CheckDiskSpaceWithEnv(repoRoot, cfg, nil, diskUsageFn, env, platform))
 
-	syncDocChecks, err := checkbar.RunRepoSyncAndDocChecks(ctx, repoRoot, cfg, config.LoadOptions{HomeDir: homeDir})
+	syncDocChecks, err := checkbar.RunRepoSyncAndDocChecks(ctx, repoRoot, cfg, config.LoadOptions{HomeDir: homeDir, Env: env, Platform: platform})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1395,6 +1326,7 @@ func runPreSweepChecksWithEnv(
 		HomeDir:                  homeDir,
 		CurrentBranch:            branch,
 		Env:                      env,
+		Platform:                 platform,
 	})
 	if err != nil {
 		return nil, nil, wrapCheckBarError(err)
@@ -1436,6 +1368,8 @@ func runPreSweepChecksWithEnv(
 		RequireCompleted: false,
 		HomeDir:          homeDir,
 		Config:           cfg,
+		Env:              env,
+		Platform:         platform,
 		PreResolvedGit:   hygPre,
 	})
 	if hygErr != nil {
@@ -2599,7 +2533,7 @@ func runOptInTests(
 // writeBundleSafely atomically writes bundleMarkdown to outPath while rejecting
 // symlinks/junctions inside repoRoot, symlink leaf targets, dangling/cyclic
 // symlinks, non-regular targets, and repository containment escapes.
-func writeBundleSafely(outPath, repoRoot, bundleMarkdown string) (string, error) {
+func writeBundleSafely(outPath, repoRoot, bundleMarkdown string, env map[string]string, platform string) (string, error) {
 	if strings.TrimSpace(outPath) == "" {
 		return "", &SweepPrepError{Msg: "output path must be non-empty"}
 	}
@@ -2607,7 +2541,7 @@ func writeBundleSafely(outPath, repoRoot, bundleMarkdown string) (string, error)
 		return "", &SweepPrepError{Msg: "output path must not contain NUL bytes"}
 	}
 
-	expandedOut, err := config.ExpandUser(outPath)
+	expandedOut, err := config.ExpandUserWithEnv(outPath, env, platform)
 	if err != nil {
 		return "", &SweepPrepError{Msg: fmt.Sprintf("unable to resolve output path %s: %s", prescreens.RedactSecretsInText(outPath), prescreens.RedactSecretsInText(err.Error())), Err: err}
 	}
@@ -2925,6 +2859,7 @@ func runSweepPreChecksAndTests(
 			opts.AckNonConvergence,
 			resolvedHome,
 			opts.Env,
+			opts.Platform,
 			resolveSweepDiffBase(gitState),
 			opts.DiskUsageFn,
 			false,
@@ -3373,7 +3308,7 @@ func routeSweepSpecialistsPhase(
 	simp sweepSimplifyResult,
 	opts SweepOptions,
 ) (*skills.DiffSkillRouting, *skills.RepoContextPacket, error) {
-	liveCtx, ctxErr := skills.InspectRepoContext(ctx, root, cfg, skills.TailorContextOptions{})
+	liveCtx, ctxErr := skills.InspectRepoContext(ctx, root, cfg, skills.TailorContextOptions{Env: opts.Env, Platform: opts.Platform})
 	if ctxErr != nil {
 		return nil, nil, ctxErr
 	}
@@ -3382,6 +3317,8 @@ func routeSweepSpecialistsPhase(
 		Harnesses:      filterHarnesses,
 		HomeDir:        skillsHome,
 		IncludeManaged: false,
+		Env:            opts.Env,
+		Platform:       opts.Platform,
 	})
 	if serr != nil {
 		return nil, nil, serr
@@ -3411,6 +3348,8 @@ func routeSweepSpecialistsPhase(
 		listOpts := findings.ListOptions{
 			StatusFilter: "all",
 			HomeDir:      resolvedHome,
+			Env:          opts.Env,
+			Platform:     opts.Platform,
 		}
 		if branch != "" && branch != "HEAD" {
 			b := branch
@@ -3423,7 +3362,7 @@ func routeSweepSpecialistsPhase(
 		}
 	}
 	if !keptSecurityFindings && nonExemptTreeHash != "" {
-		if existingRec, found, rerr := sweepreceipt.ReadReceipt(root, cfg.Mode, nonExemptTreeHash, config.ResolveOptions{HomeDir: resolvedHome}); rerr == nil && found {
+		if existingRec, found, rerr := sweepreceipt.ReadReceipt(root, cfg.Mode, nonExemptTreeHash, config.ResolveOptions{HomeDir: resolvedHome, Env: opts.Env, Platform: opts.Platform}); rerr == nil && found {
 			keptSecurityFindings = receiptHasKeptSecurityFindings(existingRec)
 		}
 	}
@@ -3433,8 +3372,10 @@ func routeSweepSpecialistsPhase(
 	// opts.Freeze acquires a new lock, keeping routine Round 1 clean.
 	freezeActiveSignal := false
 	if fRes, ferr := sweepreceipt.ReadFreezeState(ctx, root, sweepreceipt.FreezeOptions{
-		HomeDir: resolvedHome,
-		Config:  cfg,
+		HomeDir:  resolvedHome,
+		Config:   cfg,
+		Env:      opts.Env,
+		Platform: opts.Platform,
 	}); ferr == nil && fRes != nil && fRes.Active {
 		freezeActiveSignal = true
 	}
@@ -3479,6 +3420,8 @@ func routeSweepSpecialistsPhase(
 		CacheDirOverride: opts.CacheDirOverride,
 		Now:              opts.Now,
 		HomeDir:          skillsHome,
+		Env:              opts.Env,
+		Platform:         opts.Platform,
 	})
 	if merr != nil {
 		return nil, nil, merr
@@ -4014,7 +3957,7 @@ func resolveArchitectSpecForSweep(
 		return nil, nil
 	}
 	if specPath := strings.TrimSpace(opts.ArchSpecPath); specPath != "" {
-		expanded, err := config.ExpandUser(specPath)
+		expanded, err := config.ExpandUserWithEnv(specPath, opts.Env, opts.Platform)
 		if err != nil {
 			return nil, &SweepPrepError{
 				Msg: fmt.Sprintf("unable to resolve --arch-spec path %s: %s", prescreens.RedactSecretsInText(specPath), prescreens.RedactSecretsInText(err.Error())),
@@ -4046,7 +3989,7 @@ func resolveArchitectSpecForSweep(
 	if mode == config.ModeExcluded || branch == "" || branch == "HEAD" {
 		return nil, nil
 	}
-	showRes, err := sweepreceipt.LoadBranchSpec(repoRoot, mode, branch, config.ResolveOptions{HomeDir: resolvedHome})
+	showRes, err := sweepreceipt.LoadBranchSpec(repoRoot, mode, branch, config.ResolveOptions{HomeDir: resolvedHome, Env: opts.Env, Platform: opts.Platform})
 	if err != nil {
 		return nil, &SweepPrepError{
 			Msg: sanitizeArchSpecInline(err.Error()),
@@ -4181,29 +4124,29 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 	includeSkills := opts.IncludeSkills == nil || *opts.IncludeSkills
 	includePrescreens := opts.IncludePrescreens == nil || *opts.IncludePrescreens
 
-	resolvedHome, skillsHome, err := resolveSweepHomeDirs(opts.HomeDir, opts.SkillsHome)
+	resolvedHome, skillsHome, err := resolveSweepHomeDirs(opts.HomeDir, opts.SkillsHome, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
 
 	// Validate repo dir and resolve config before git inspection so Excluded Mode
 	// fails cleanly even on non-git folders (matching Python prepare_sweep order).
-	rootPre, err := resolveSweepRepoRoot(repoRoot)
+	rootPre, err := resolveSweepRepoRoot(repoRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
 
-	cfg, err := loadSweepConfig(ctx, rootPre, resolvedHome)
+	cfg, err := loadSweepConfig(ctx, rootPre, resolvedHome, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
 
-	filterHarnesses, err := skills.ResolveHarnessFilter(opts.Harnesses, len(opts.Harnesses) > 0, nil)
+	filterHarnesses, err := skills.ResolveHarnessFilter(opts.Harnesses, len(opts.Harnesses) > 0, opts.Env)
 	if err != nil {
 		return nil, &SweepPrepError{Msg: err.Error(), Err: err}
 	}
 
-	root, gitToplevel, repoSubpath, scope, caseInsensitive, err := resolveRepoAndGitRoot(ctx, rootPre)
+	root, gitToplevel, repoSubpath, scope, caseInsensitive, err := resolveRepoAndGitRoot(ctx, rootPre, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
@@ -4379,7 +4322,7 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 				Detail: "skipped recording delivery sweep receipt because --skip-checks or --no-prescreens was set (preview bundle only)",
 			})
 		} else {
-			resolveOpts := config.ResolveOptions{HomeDir: resolvedHome}
+			resolveOpts := config.ResolveOptions{HomeDir: resolvedHome, Env: opts.Env, Platform: opts.Platform}
 			if _, recErr := sweepreceipt.RecordPendingReceipt(
 				root,
 				effectiveBase,
@@ -4474,10 +4417,12 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 	var freezeOpts sweepreceipt.FreezeOptions
 	if opts.Freeze && audit.ok && !pauseRequired && !effectiveZeroChange && (!hasTreeHash || pendingReceiptRecorded) {
 		freezeOpts = sweepreceipt.FreezeOptions{
-			BaseRef: effectiveBase,
-			Reason:  "sweep-prep --freeze",
-			HomeDir: resolvedHome,
-			Config:  cfg,
+			BaseRef:  effectiveBase,
+			Reason:   "sweep-prep --freeze",
+			HomeDir:  resolvedHome,
+			Config:   cfg,
+			Env:      opts.Env,
+			Platform: opts.Platform,
 		}
 		if hasTreeHash {
 			freezeOpts.Branch = gitState.branch
@@ -4512,7 +4457,7 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		rubricText, _ := builtInAuditRubricText("docs-clarity")
 		dcBundle := RenderDocsClarityBlindBundle(root, dcPaths, rubricText)
 		siblingOut := docsClaritySiblingBundlePath(*opts.OutPath)
-		writtenDC, werr := writeBundleSafely(siblingOut, root, dcBundle)
+		writtenDC, werr := writeBundleSafely(siblingOut, root, dcBundle, opts.Env, opts.Platform)
 		if werr != nil {
 			if freezeActive {
 				_, _ = sweepreceipt.ReleaseFreeze(ctx, root, freezeOpts)
@@ -4587,7 +4532,7 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 
 	var bundlePath *string
 	if opts.OutPath != nil {
-		written, werr := writeBundleSafely(*opts.OutPath, root, bundleMarkdown)
+		written, werr := writeBundleSafely(*opts.OutPath, root, bundleMarkdown, opts.Env, opts.Platform)
 		if werr != nil {
 			if freezeActive {
 				_, _ = sweepreceipt.ReleaseFreeze(ctx, root, freezeOpts)

@@ -318,7 +318,7 @@ func ResolveSpecPaths(spec Spec, opts config.ResolveOptions) (ResolvedPaths, err
 	if err != nil {
 		return ResolvedPaths{}, err
 	}
-	return resolveSpecPathsWithEnv(spec, plat, homePath, customHome, opts.Env == nil, lookupEnv), nil
+	return resolveSpecPathsWithEnv(spec, plat, homePath, customHome, opts.Env, lookupEnv), nil
 }
 
 func resolveSpecPathsWithEnv(
@@ -326,7 +326,7 @@ func resolveSpecPathsWithEnv(
 	plat string,
 	homePath string,
 	customHome bool,
-	ambientEnv bool,
+	env map[string]string,
 	lookupEnv func(string) string,
 ) ResolvedPaths {
 	switch spec.ID {
@@ -335,7 +335,7 @@ func resolveSpecPathsWithEnv(
 		if fsutil.IsWindowsPlatform(plat) {
 			appdata := strings.TrimSpace(lookupEnv("APPDATA"))
 			useAppData := isAbsoluteEnvPathForOS(appdata, plat)
-			if useAppData && ambientEnv && customHome && !isContainedInHome(appdata, homePath) {
+			if useAppData && customHome && !isContainedInHomeWithEnv(appdata, homePath, env, plat) {
 				useAppData = false
 			}
 			if useAppData {
@@ -351,7 +351,7 @@ func resolveSpecPathsWithEnv(
 			xdg := strings.TrimSpace(lookupEnv("XDG_CONFIG_HOME"))
 			useXDG := isAbsoluteEnvPathForOS(xdg, plat) ||
 				(runtime.GOOS == "windows" && isAbsoluteEnvPathForOS(xdg, "windows"))
-			if useXDG && ambientEnv && customHome && !isContainedInHome(xdg, homePath) {
+			if useXDG && customHome && !isContainedInHomeWithEnv(xdg, homePath, env, plat) {
 				useXDG = false
 			}
 			if useXDG {
@@ -372,7 +372,7 @@ func resolveSpecPathsWithEnv(
 		hermesHome := strings.TrimSpace(lookupEnv("HERMES_HOME"))
 		useHermesHome := isAbsoluteEnvPathForOS(hermesHome, plat) ||
 			(!fsutil.IsWindowsPlatform(plat) && runtime.GOOS == "windows" && isAbsoluteEnvPathForOS(hermesHome, "windows"))
-		if useHermesHome && ambientEnv && customHome && !isContainedInHome(hermesHome, homePath) {
+		if useHermesHome && customHome && !isContainedInHomeWithEnv(hermesHome, homePath, env, plat) {
 			useHermesHome = false
 		}
 		var base string
@@ -437,7 +437,7 @@ func GlobalTargets(harnessIDs []string, opts config.ResolveOptions) ([]GlobalTar
 			continue
 		}
 		seen[id] = true
-		paths := resolveSpecPathsWithEnv(spec, plat, homePath, customHome, opts.Env == nil, lookupEnv)
+		paths := resolveSpecPathsWithEnv(spec, plat, homePath, customHome, opts.Env, lookupEnv)
 		targets = append(targets, GlobalTarget{Spec: spec, Paths: paths})
 	}
 	return targets, nil
@@ -453,7 +453,7 @@ func DetectGlobalHarnesses(opts config.ResolveOptions) ([]string, error) {
 	}
 	detected := make([]string, 0)
 	for _, spec := range canonicalSpecs {
-		paths := resolveSpecPathsWithEnv(spec, plat, homePath, customHome, opts.Env == nil, lookupEnv)
+		paths := resolveSpecPathsWithEnv(spec, plat, homePath, customHome, opts.Env, lookupEnv)
 		if isHarnessInstalled(spec, paths, homePath) {
 			detected = append(detected, spec.ID)
 		}
@@ -617,8 +617,8 @@ func isAbsoluteEnvPathForOS(raw, plat string) bool {
 	return strings.HasPrefix(raw, "/")
 }
 
-func isContainedInHome(raw, homeResolved string) bool {
-	expanded, err := config.ExpandUser(raw)
+func isContainedInHomeWithEnv(raw, homeResolved string, env map[string]string, plat string) bool {
+	expanded, err := config.ExpandUserWithEnv(raw, env, plat)
 	if err != nil {
 		return false
 	}
@@ -644,9 +644,22 @@ func resolveHomeEnv(opts config.ResolveOptions) (plat, homePath string, customHo
 		plat = runtime.GOOS
 	}
 
-	rawRealHome, homeErr := os.UserHomeDir()
-	if homeErr != nil && opts.HomeDir == "" {
-		return "", "", false, nil, fmt.Errorf("unable to determine user home directory: %w", homeErr)
+	var rawRealHome string
+	if opts.Env == nil {
+		var homeErr error
+		rawRealHome, homeErr = os.UserHomeDir()
+		if homeErr != nil && opts.HomeDir == "" {
+			return "", "", false, nil, fmt.Errorf("unable to determine user home directory: %w", homeErr)
+		}
+	} else {
+		rawRealHome = config.LookupEnvHome(opts.Env, plat)
+		if rawRealHome == "" && opts.HomeDir == "" {
+			var homeErr error
+			rawRealHome, homeErr = os.UserHomeDir()
+			if homeErr != nil {
+				return "", "", false, nil, fmt.Errorf("unable to determine user home directory: %w", homeErr)
+			}
+		}
 	}
 	var realHome string
 	if rawRealHome != "" {
@@ -661,7 +674,7 @@ func resolveHomeEnv(opts config.ResolveOptions) (plat, homePath string, customHo
 	}
 
 	if opts.HomeDir != "" {
-		expanded, expErr := config.ExpandUser(opts.HomeDir)
+		expanded, expErr := config.ExpandUserWithEnv(opts.HomeDir, opts.Env, plat)
 		if expErr != nil {
 			return "", "", false, nil, fmt.Errorf("unable to expand home directory %s: %w", opts.HomeDir, expErr)
 		}
@@ -669,7 +682,11 @@ func resolveHomeEnv(opts config.ResolveOptions) (plat, homePath string, customHo
 		if err != nil {
 			return "", "", false, nil, fmt.Errorf("unable to resolve home directory %s: %w", opts.HomeDir, err)
 		}
-		customHome = realHome == "" || !equalResolvedPath(homePath, realHome, plat)
+		if opts.Env == nil {
+			customHome = realHome == "" || !equalResolvedPath(homePath, realHome, plat)
+		} else {
+			customHome = realHome != "" && !equalResolvedPath(homePath, realHome, plat)
+		}
 	} else {
 		homePath = realHome
 		customHome = false

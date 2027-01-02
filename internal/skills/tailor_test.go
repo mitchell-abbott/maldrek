@@ -2619,6 +2619,161 @@ func TestResolveTailorCacheBaseForStoreWindowsPrefixes(t *testing.T) {
 	}
 }
 
+func TestResolveTailorCacheBaseForStoreTildeAndMalformedHomeUnderEnv(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	envHome := filepath.Join(base, "env-home-sentinel")
+	ambientXDG := filepath.Join(base, "ambient-xdg-sentinel")
+	altCache := filepath.Join(envHome, "alt-cache")
+	for _, d := range []string{envHome, ambientXDG, altCache} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("cache_dir_override_expands_tilde_against_env", func(t *testing.T) {
+		t.Parallel()
+		got, err := resolveTailorCacheBaseForStore(TailorStoreOptions{
+			CacheDirOverride: "~/alt-cache",
+			Env: map[string]string{
+				"HOME":           envHome,
+				"XDG_CACHE_HOME": ambientXDG,
+			},
+			Platform: "linux",
+		})
+		if err != nil {
+			t.Fatalf("resolveTailorCacheBaseForStore(~/alt-cache): %v", err)
+		}
+		want := altCache
+		if resolved, rerr := fsutil.ResolveExistingPrefix(altCache); rerr == nil {
+			want = resolved
+		}
+		if got != want {
+			t.Errorf("got %q, want %q (expanded against opts.Env HOME)", got, want)
+		}
+	})
+
+	t.Run("tilde_user_home_fails_closed_before_custom_home", func(t *testing.T) {
+		t.Parallel()
+		_, err := resolveTailorCacheBaseForStore(TailorStoreOptions{
+			HomeDir: "~otheruser/foo",
+			Env: map[string]string{
+				"HOME":           envHome,
+				"XDG_CACHE_HOME": ambientXDG,
+			},
+			Platform: "linux",
+		})
+		if err == nil || !strings.Contains(err.Error(), "unsupported tilde user expansion") {
+			t.Fatalf("expected unsupported tilde user expansion error, got %v", err)
+		}
+	})
+
+	t.Run("nul_byte_home_fails_closed_before_custom_home", func(t *testing.T) {
+		t.Parallel()
+		_, err := resolveTailorCacheBaseForStore(TailorStoreOptions{
+			HomeDir: filepath.Join(envHome, "bad\x00home"),
+			Env: map[string]string{
+				"HOME":           envHome,
+				"XDG_CACHE_HOME": ambientXDG,
+			},
+			Platform: "linux",
+		})
+		if err == nil || !strings.Contains(err.Error(), "NUL byte") {
+			t.Fatalf("expected NUL byte error, got %v", err)
+		}
+	})
+
+	t.Run("tilde_home_with_empty_env_home_fails_closed_before_xdg", func(t *testing.T) {
+		t.Parallel()
+		_, err := resolveTailorCacheBaseForStore(TailorStoreOptions{
+			HomeDir: "~/sub",
+			Env: map[string]string{
+				"XDG_CACHE_HOME": ambientXDG,
+			},
+			Platform: "linux",
+		})
+		if err == nil || !strings.Contains(err.Error(), "unable to expand '~'") {
+			t.Fatalf("expected unable to expand '~' error, got %v", err)
+		}
+	})
+
+	t.Run("repo_root_tilde_expands_against_env_for_store_dir_and_write", func(t *testing.T) {
+		t.Parallel()
+		projDir := filepath.Join(envHome, "proj")
+		if err := os.MkdirAll(projDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		resolvedProj := projDir
+		if r, rerr := fsutil.ResolveExistingPrefix(projDir); rerr == nil {
+			resolvedProj = r
+		}
+		resolvedEnvHome := envHome
+		if r, rerr := fsutil.ResolveExistingPrefix(envHome); rerr == nil {
+			resolvedEnvHome = r
+		}
+		cfg, err := config.DefaultConfigForProfile("standard")
+		if err != nil {
+			t.Fatalf("DefaultConfigForProfile: %v", err)
+		}
+		cfg.Mode = config.ModeProject
+		cfg.Specialists.Storage = "repo"
+		cfg.Specialists.RepoDir = ".maldrek/specialists"
+
+		env := map[string]string{
+			"HOME":        envHome,
+			"USERPROFILE": envHome,
+		}
+
+		repoDir, repoKind, err := ResolveTailoredStoreDir(TailorStoreOptions{
+			RepoRoot: "~/proj",
+			Config:   cfg,
+			Env:      env,
+		})
+		if err != nil {
+			t.Fatalf("ResolveTailoredStoreDir(repo): %v", err)
+		}
+		if repoKind != TailoredStorageRepo {
+			t.Fatalf("repo kind = %q, want %q", repoKind, TailoredStorageRepo)
+		}
+		if !strings.HasPrefix(repoDir, resolvedProj) {
+			t.Errorf("ResolveTailoredStoreDir(repo) = %q, want prefix %q", repoDir, resolvedProj)
+		}
+
+		cacheDir, cacheKind, err := ResolveTailoredStoreDir(TailorStoreOptions{
+			RepoRoot:        "~/proj",
+			Config:          cfg,
+			StorageOverride: "cache",
+			Env:             env,
+		})
+		if err != nil {
+			t.Fatalf("ResolveTailoredStoreDir(cache): %v", err)
+		}
+		if cacheKind != TailoredStorageCache {
+			t.Fatalf("cache kind = %q, want %q", cacheKind, TailoredStorageCache)
+		}
+		if !strings.HasPrefix(cacheDir, resolvedEnvHome) {
+			t.Errorf("ResolveTailoredStoreDir(cache) = %q, want prefix %q", cacheDir, resolvedEnvHome)
+		}
+
+		skillContent := "---\nname: demo-tilde\ndescription: \"Demo tilde specialist\"\ntailored: true\ndomain: backend\n---\n\n# Demo\n"
+		writtenPath, err := WriteTailoredSkill(TailorStoreOptions{
+			RepoRoot: "~/proj",
+			Config:   cfg,
+			Env:      env,
+		}, "backend", skillContent)
+		if err != nil {
+			t.Fatalf("WriteTailoredSkill(repo, ~/proj): %v", err)
+		}
+		if !strings.HasPrefix(writtenPath, resolvedProj) {
+			t.Errorf("WriteTailoredSkill path = %q, want prefix %q", writtenPath, resolvedProj)
+		}
+		if _, err := os.Stat(writtenPath); err != nil {
+			t.Fatalf("expected written skill at %s: %v", writtenPath, err)
+		}
+	})
+}
+
 func TestIsCanonicalStackManifestPath(t *testing.T) {
 	t.Parallel()
 	pos := []struct {
@@ -3446,4 +3601,159 @@ func TestStructuralStackManifestHashInvariants(t *testing.T) {
 			t.Fatal("length-prefixed framing failed: injected raw record collided with separate entries")
 		}
 	})
+}
+
+func TestSkillsTildePathsAndCacheIDHonorInjectedEnv(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	tmp := t.TempDir()
+	envHome := filepath.Join(tmp, "skills-env-home-sentinel")
+	repo := filepath.Join(envHome, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/skillsenv\n\ngo 1.24.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte("# Rules\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "docs", "intent.md"), []byte("# Intent\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resolvedEnvHome, err := filepath.EvalSymlinks(envHome)
+	if err != nil {
+		resolvedEnvHome = envHome
+	}
+	env := map[string]string{
+		"HOME":            resolvedEnvHome,
+		"USERPROFILE":     resolvedEnvHome,
+		"XDG_CONFIG_HOME": filepath.Join(resolvedEnvHome, ".config"),
+		"APPDATA":         filepath.Join(resolvedEnvHome, ".config"),
+		"LOCALAPPDATA":    filepath.Join(resolvedEnvHome, ".local"),
+		"XDG_CACHE_HOME":  filepath.Join(resolvedEnvHome, ".cache"),
+		"XDG_STATE_HOME":  filepath.Join(resolvedEnvHome, ".local", "state"),
+	}
+	cfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile: %v", err)
+	}
+	cfg.Specialists.Storage = "repo"
+	cfg.Specialists.RepoDir = ".maldrek/specialists"
+	if _, err := config.WriteConfig(repo, cfg, false); err != nil {
+		t.Fatalf("WriteConfig: %v", err)
+	}
+
+	// InspectRepoContext expands ~/repo strictly against TailorContextOptions.Env.
+	pkt, err := InspectRepoContext(ctx, "~/repo", cfg, TailorContextOptions{Env: env})
+	if err != nil {
+		t.Fatalf("InspectRepoContext(~/repo) error: %v", err)
+	}
+	if !strings.HasPrefix(pkt.RepoRoot, resolvedEnvHome) {
+		t.Fatalf("InspectRepoContext.RepoRoot = %q, want under %q", pkt.RepoRoot, resolvedEnvHome)
+	}
+	if _, err := InspectRepoContext(ctx, "~/repo", cfg, TailorContextOptions{Env: map[string]string{}, Platform: "linux"}); err == nil {
+		t.Fatal("expected InspectRepoContext to fail closed when explicit env omits HOME")
+	}
+
+	// WriteTailoredSkill cache ID expands ~/repo strictly against opts.Env.
+	cacheCfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatalf("DefaultConfigForProfile(cache): %v", err)
+	}
+	cacheCfg.Specialists.Storage = "cache"
+	cacheCfg.Specialists.RepoDir = ".maldrek/specialists"
+	content := makeTailoredSkillDoc("maldrek-tailored-backend", "backend", "3.0.2", pkt.Fingerprint.StackManifestHash, pkt.Fingerprint.RulesHash, "2027-01-02T00:00:00Z")
+	writtenPath, err := WriteTailoredSkill(TailorStoreOptions{
+		RepoRoot:        "~/repo",
+		StorageOverride: string(TailoredStorageCache),
+		Config:          cacheCfg,
+		Env:             env,
+	}, "backend", content)
+	if err != nil {
+		t.Fatalf("WriteTailoredSkill(~/repo) error: %v", err)
+	}
+	if !strings.HasPrefix(writtenPath, resolvedEnvHome) {
+		t.Fatalf("WriteTailoredSkill path = %q, want under %q", writtenPath, resolvedEnvHome)
+	}
+
+	// ValidateTailoredSkillFile expands ~/SKILL.md strictly against opts.Env.
+	skillFile := filepath.Join(envHome, "skill.md")
+	if err := os.WriteFile(skillFile, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	valRes, err := ValidateTailoredSkillFile(ctx, "~/skill.md", ValidateTailoredOptions{
+		Domain:   "backend",
+		RepoRoot: "~/repo",
+		Config:   cfg,
+		Env:      env,
+	})
+	if err != nil {
+		t.Fatalf("ValidateTailoredSkillFile(~/skill.md) error: %v", err)
+	}
+	if !valRes.OK {
+		t.Fatalf("expected ValidateTailoredSkillFile ok=true, got %+v", valRes)
+	}
+
+	// PromoteTailoredSkill normalizes opts.Env when opts.Store.Env is nil.
+	promRes, err := PromoteTailoredSkill(PromoteTailoredOptions{
+		Store: TailorStoreOptions{
+			RepoRoot:        "~/repo",
+			StorageOverride: string(TailoredStorageRepo),
+			Config:          cfg,
+		},
+		SourcePath: "~/skill.md",
+		Target:     "repo",
+		Env:        env,
+		Force:      true,
+	})
+	if err != nil {
+		t.Fatalf("PromoteTailoredSkill(~/skill.md) error: %v", err)
+	}
+	if len(promRes.Actions) == 0 || !strings.HasPrefix(promRes.Actions[0].TargetPath, resolvedEnvHome) {
+		t.Fatalf("PromoteTailoredSkill.Actions = %v, want TargetPath under %q", promRes.Actions, resolvedEnvHome)
+	}
+
+	// ValidateTailoredStoreBatch expands ~/repo strictly against opts.Env.
+	batchRep, err := ValidateTailoredStoreBatch(ctx, BatchValidationOptions{
+		RepoRoot: "~/repo",
+		Storage:  TailoredStorageRepo,
+		Env:      env,
+	})
+	if err != nil {
+		t.Fatalf("ValidateTailoredStoreBatch(~/repo) error: %v", err)
+	}
+	if !batchRep.OK {
+		t.Fatalf("expected ValidateTailoredStoreBatch ok=true, got %+v", batchRep)
+	}
+
+	// SyncRepoSpecialistsMetadata expands ~/repo strictly against opts.Env.
+	syncRes, err := SyncRepoSpecialistsMetadata(ctx, SyncMetadataOptions{
+		RepoRoot: "~/repo",
+		Config:   cfg,
+		DryRun:   true,
+		Env:      env,
+	})
+	if err != nil {
+		t.Fatalf("SyncRepoSpecialistsMetadata(~/repo) error: %v", err)
+	}
+	if syncRes == nil {
+		t.Fatal("expected non-nil SyncMetadataResult")
+	}
+
+	// DiscoverSkills expands ~/repo strictly against opts.Env.
+	inv, err := DiscoverSkills(ctx, DiscoverOptions{
+		RepoRoot: "~/repo",
+		Env:      env,
+	})
+	if err != nil {
+		t.Fatalf("DiscoverSkills(~/repo) error: %v", err)
+	}
+	if inv == nil {
+		t.Fatal("expected non-nil SkillsInventory")
+	}
 }

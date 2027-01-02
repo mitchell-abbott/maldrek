@@ -87,20 +87,18 @@ func resolveSpecBranch(ctx context.Context, repoRoot, explicitBranch string) (st
 	return "", fmt.Errorf("unable to determine active git branch; pass --branch <name> to specify a branch explicitly")
 }
 
-func resolveSpecRepoContext(
+func (a *App) resolveSpecRepoContext(
 	ctx context.Context,
 	args []string,
 	homeFlag string,
 	branchFlag string,
 	requireBranch bool,
 ) (homeDir, repo string, cfg *config.Config, branch string, err error) {
-	homeDir, repo, err = resolveHomeAndRepo(args, homeFlag)
+	homeDir, repo, err = a.resolveHomeAndRepo(args, homeFlag)
 	if err != nil {
 		return "", "", nil, "", err
 	}
-	cfg, err = config.Load(ctx, repo, config.LoadOptions{
-		HomeDir: homeDir,
-	})
+	cfg, err = config.Load(ctx, repo, a.loadOpts(homeDir))
 	if err != nil {
 		return "", "", nil, "", err
 	}
@@ -156,12 +154,12 @@ func (a *App) newSpecSaveCommand() *cobra.Command {
 				return a.emitUsageError("spec save", fmt.Errorf("--branch must be non-empty"), common.asJSON)
 			}
 
-			homeDir, repo, cfg, branch, err := resolveSpecRepoContext(cmd.Context(), args, common.home, branchFlag, true)
+			homeDir, repo, cfg, branch, err := a.resolveSpecRepoContext(cmd.Context(), args, common.home, branchFlag, true)
 			if err != nil {
 				return a.emitError("spec save", err, common.asJSON)
 			}
 
-			expandedFile, err := config.ExpandUser(fileFlag)
+			expandedFile, err := config.ExpandUserWithEnv(fileFlag, a.envMap(), "")
 			if err != nil {
 				return a.emitError("spec save", err, common.asJSON)
 			}
@@ -170,7 +168,7 @@ func (a *App) newSpecSaveCommand() *cobra.Command {
 				return a.emitError("spec save", err, common.asJSON)
 			}
 
-			hooksActive := hooks.HasInstalledSubagentSpawnHook(repo, homeDir, nil, "")
+			hooksActive := hooks.HasInstalledSubagentSpawnHook(repo, homeDir, a.envMap(), "")
 			res, err := sweepreceipt.SaveBranchSpec(cmd.Context(), repo, cfg, branch, rawMarkdown, sweepreceipt.SaveSpecOptions{
 				Reason:                   reasonFlag,
 				ModelTier:                modelTierFlag,
@@ -178,13 +176,13 @@ func (a *App) newSpecSaveCommand() *cobra.Command {
 				AgentID:                  agentIDFlag,
 				DryRun:                   common.dryRun,
 				SubagentSpawnHooksActive: &hooksActive,
-				ResolveOpts:              config.ResolveOptions{HomeDir: homeDir},
+				ResolveOpts:              a.resolveOpts(homeDir),
 			})
 			if err != nil {
 				return a.emitError("spec save", err, common.asJSON)
 			}
 			if !common.dryRun && res != nil && res.OK && cfg.Mode != config.ModeExcluded {
-				syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hooks.CoordinatorSnapshotHints{
+				a.syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hooks.CoordinatorSnapshotHints{
 					Branch: res.Branch,
 					Config: cfg,
 				})
@@ -251,15 +249,17 @@ func (a *App) newSpecValidateCommand() *cobra.Command {
 			}
 
 			fromFile := flags.Changed("file")
-			homeDir, repo, cfg, branch, err := resolveSpecRepoContext(cmd.Context(), args, common.home, branchFlag, !fromFile)
+			homeDir, repo, cfg, branch, err := a.resolveSpecRepoContext(cmd.Context(), args, common.home, branchFlag, !fromFile)
 			if err != nil {
 				return a.emitError("spec validate", err, common.asJSON)
 			}
 
 			var rawMarkdown string
-			var valOpts sweepreceipt.ValidateSpecOptions
+			valOpts := sweepreceipt.ValidateSpecOptions{
+				Env: a.envMap(),
+			}
 			if fromFile {
-				expandedFile, expandErr := config.ExpandUser(fileFlag)
+				expandedFile, expandErr := config.ExpandUserWithEnv(fileFlag, a.envMap(), "")
 				if expandErr != nil {
 					return a.emitError("spec validate", expandErr, common.asJSON)
 				}
@@ -268,7 +268,7 @@ func (a *App) newSpecValidateCommand() *cobra.Command {
 					return a.emitError("spec validate", err, common.asJSON)
 				}
 			} else {
-				loaded, loadErr := sweepreceipt.LoadBranchSpec(repo, cfg.Mode, branch, config.ResolveOptions{HomeDir: homeDir})
+				loaded, loadErr := sweepreceipt.LoadBranchSpec(repo, cfg.Mode, branch, a.resolveOpts(homeDir))
 				if loadErr != nil {
 					return a.emitError("spec validate", loadErr, common.asJSON)
 				}
@@ -280,7 +280,7 @@ func (a *App) newSpecValidateCommand() *cobra.Command {
 					valOpts.ModelTier = loaded.Metadata.AuthorModelTier
 					valOpts.Effort = loaded.Metadata.AuthorEffort
 				}
-				valOpts.Harness = sweepreceipt.ResolveSpecHarnessScope(repo, cfg.Mode, config.ResolveOptions{HomeDir: homeDir})
+				valOpts.Harness = sweepreceipt.ResolveSpecHarnessScope(repo, cfg.Mode, a.resolveOpts(homeDir))
 			}
 
 			valRes, err := sweepreceipt.ValidateArchitectSpec(repo, cfg, rawMarkdown, valOpts)
@@ -337,12 +337,12 @@ func (a *App) newSpecShowCommand() *cobra.Command {
 				return a.emitUsageError("spec show", fmt.Errorf("--branch must be non-empty"), common.asJSON)
 			}
 
-			homeDir, repo, cfg, branch, err := resolveSpecRepoContext(cmd.Context(), args, common.home, branchFlag, true)
+			homeDir, repo, cfg, branch, err := a.resolveSpecRepoContext(cmd.Context(), args, common.home, branchFlag, true)
 			if err != nil {
 				return a.emitError("spec show", err, common.asJSON)
 			}
 
-			res, err := sweepreceipt.LoadBranchSpec(repo, cfg.Mode, branch, config.ResolveOptions{HomeDir: homeDir})
+			res, err := sweepreceipt.LoadBranchSpec(repo, cfg.Mode, branch, a.resolveOpts(homeDir))
 			if err != nil {
 				return a.emitError("spec show", err, common.asJSON)
 			}
@@ -433,19 +433,17 @@ func (a *App) newSpecClearCommand() *cobra.Command {
 				return a.emitUsageError("spec clear", fmt.Errorf("--branch must be non-empty"), common.asJSON)
 			}
 
-			homeDir, repo, cfg, branch, err := resolveSpecRepoContext(cmd.Context(), args, common.home, branchFlag, !clearAll)
+			homeDir, repo, cfg, branch, err := a.resolveSpecRepoContext(cmd.Context(), args, common.home, branchFlag, !clearAll)
 			if err != nil {
 				return a.emitError("spec clear", err, common.asJSON)
 			}
 
-			res, err := sweepreceipt.ClearBranchSpec(cmd.Context(), repo, cfg.Mode, branch, clearAll, common.dryRun, config.ResolveOptions{
-				HomeDir: homeDir,
-			})
+			res, err := sweepreceipt.ClearBranchSpec(cmd.Context(), repo, cfg.Mode, branch, clearAll, common.dryRun, a.resolveOpts(homeDir))
 			if err != nil {
 				return a.emitError("spec clear", err, common.asJSON)
 			}
 			if !common.dryRun && !clearAll && res != nil && res.OK && cfg.Mode != config.ModeExcluded {
-				syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hooks.CoordinatorSnapshotHints{
+				a.syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hooks.CoordinatorSnapshotHints{
 					Branch: branch,
 					Config: cfg,
 				})

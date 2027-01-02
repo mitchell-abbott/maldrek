@@ -199,6 +199,7 @@ type RecordOptions struct {
 	Step           string  // non-empty -> insert timestamped step bullet
 	DryRun         bool
 	HomeDir        string
+	Env            map[string]string
 	Now            *time.Time // nil -> time.Now().UTC()
 }
 
@@ -210,6 +211,7 @@ type DropOptions struct {
 	Branch    *string // nil -> auto-detect current git branch
 	DryRun    bool
 	HomeDir   string
+	Env       map[string]string
 	Now       *time.Time // nil -> time.Now().UTC()
 }
 
@@ -222,6 +224,7 @@ type CompleteOptions struct {
 	Force       bool
 	DryRun      bool
 	HomeDir     string
+	Env         map[string]string
 	Now         *time.Time // nil -> time.Now().UTC()
 }
 
@@ -232,6 +235,7 @@ type ArchiveOptions struct {
 	KeepRecent int
 	DryRun     bool
 	HomeDir    string
+	Env        map[string]string
 	Now        *time.Time // nil -> time.Now().UTC()
 }
 
@@ -581,14 +585,15 @@ func resolveFindingsContext(
 	repoRoot string,
 	branch *string,
 	homeDir string,
+	env map[string]string,
 	requireBranch bool,
 ) (*findingsContext, error) {
-	root, err := nits.ResolveExistingRepoRoot(repoRoot)
+	root, err := nits.ResolveExistingRepoRootWithEnv(repoRoot, env, "")
 	if err != nil {
 		return nil, err
 	}
 
-	resolved, err := config.ResolveWithSources(ctx, root, config.LoadOptions{HomeDir: homeDir, SkipGitContext: true})
+	resolved, err := config.ResolveWithSources(ctx, root, config.LoadOptions{HomeDir: homeDir, Env: env, SkipGitContext: true})
 	if err != nil {
 		return nil, err
 	}
@@ -624,7 +629,7 @@ func resolveFindingsContext(
 				containmentRoot: root,
 			}, nil
 		}
-		resolveOpts := config.ResolveOptions{HomeDir: homeDir}
+		resolveOpts := config.ResolveOptions{HomeDir: homeDir, Env: env}
 		stateBase, err := config.ExternalStateBase(resolveOpts)
 		if err != nil {
 			return nil, err
@@ -1065,13 +1070,14 @@ func prepareFindingsMutation(
 	repoRoot string,
 	branch *string,
 	homeDir string,
+	env map[string]string,
 	now *time.Time,
 	requireBranch bool,
 ) (*findingsContext, string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	fctx, err := resolveFindingsContext(ctx, repoRoot, branch, homeDir, requireBranch)
+	fctx, err := resolveFindingsContext(ctx, repoRoot, branch, homeDir, env, requireBranch)
 	if err != nil {
 		return nil, "", err
 	}
@@ -1182,7 +1188,7 @@ func RecordFinding(ctx context.Context, repoRoot string, opts RecordOptions) (*F
 		return nil, newFindingsError("--guard-invariant must specify a concrete guard reference (placeholders are not allowed)")
 	}
 
-	fctx, timestamp, err := prepareFindingsMutation(ctx, repoRoot, opts.Branch, opts.HomeDir, opts.Now, false)
+	fctx, timestamp, err := prepareFindingsMutation(ctx, repoRoot, opts.Branch, opts.HomeDir, opts.Env, opts.Now, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1454,7 +1460,7 @@ func DropFinding(ctx context.Context, repoRoot string, opts DropOptions) (*Findi
 		return nil, err
 	}
 
-	fctx, timestamp, err := prepareFindingsMutation(ctx, repoRoot, opts.Branch, opts.HomeDir, opts.Now, false)
+	fctx, timestamp, err := prepareFindingsMutation(ctx, repoRoot, opts.Branch, opts.HomeDir, opts.Env, opts.Now, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1776,7 +1782,7 @@ func CompleteBranch(ctx context.Context, repoRoot string, opts CompleteOptions) 
 		return nil, err
 	}
 
-	fctx, timestamp, err := prepareFindingsMutation(ctx, repoRoot, opts.Branch, opts.HomeDir, opts.Now, true)
+	fctx, timestamp, err := prepareFindingsMutation(ctx, repoRoot, opts.Branch, opts.HomeDir, opts.Env, opts.Now, true)
 	if err != nil {
 		return nil, err
 	}
@@ -2120,7 +2126,7 @@ func ArchiveFindings(ctx context.Context, repoRoot string, opts ArchiveOptions) 
 		return nil, newFindingsError("--keep-recent must be >= 0")
 	}
 
-	fctx, err := resolveFindingsContext(ctx, repoRoot, opts.Branch, opts.HomeDir, false)
+	fctx, err := resolveFindingsContext(ctx, repoRoot, opts.Branch, opts.HomeDir, opts.Env, false)
 	if err != nil {
 		return nil, err
 	}

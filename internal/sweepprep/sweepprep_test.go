@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1960,7 +1961,14 @@ func TestBaselineCrossChunkSkillMatchCacheParity(t *testing.T) {
 // deterministic >16 KiB output with secrets straddling the 16 KiB tail boundary.
 func TestSweepPrepHelperEmitBoundarySecrets(t *testing.T) {
 	t.Parallel()
-	mode := os.Getenv("STEWARDKIT_TEST_EMIT_BOUNDARY_MODE")
+	const argPrefix = "emit-boundary-mode:"
+	var mode string
+	for _, a := range flag.Args() {
+		if after, ok := strings.CutPrefix(a, argPrefix); ok {
+			mode = after
+			break
+		}
+	}
 	if mode == "" {
 		return
 	}
@@ -2040,23 +2048,20 @@ func TestSweepPrepHelperEmitBoundarySecrets(t *testing.T) {
 }
 
 func TestRunOptInTestsRedactsSecretsAcross16KiBTailBoundary(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatalf("os.Executable: %v", err)
 	}
-	home, repo := initProjectRepo(t, t.TempDir(), nil)
-	writeFile(t, filepath.Join(repo, "src", "app.py"), "def greet() -> str:\n    return 'boundary'\n")
+	seedHome, seedRepo := initProjectRepo(t, t.TempDir(), nil)
+	writeFile(t, filepath.Join(seedRepo, "src", "app.py"), "def greet() -> str:\n    return 'boundary'\n")
+	runGitTest(t, seedRepo, "add", "-A")
+	runGitTest(t, seedRepo, "commit", "-m", "add boundary secret fixture")
 
-	cfg, err := config.Load(context.Background(), repo, config.LoadOptions{HomeDir: home})
+	baseCfg, err := config.Load(context.Background(), seedRepo, config.LoadOptions{HomeDir: seedHome})
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
 	}
-	cfg.Tests.Command = []string{exe, "-test.run=^TestSweepPrepHelperEmitBoundarySecrets$"}
-	if _, err := config.WriteConfig(repo, cfg, false); err != nil {
-		t.Fatalf("WriteConfig: %v", err)
-	}
-	runGitTest(t, repo, "add", "-A")
-	runGitTest(t, repo, "commit", "-m", "configure boundary secret test command")
 
 	pat := "ghp_" + strings.Repeat("Z9y8X7w6V5", 4)
 	pemSecretFragment := "SecretKeyBody99"
@@ -2091,10 +2096,26 @@ func TestRunOptInTestsRedactsSecretsAcross16KiBTailBoundary(t *testing.T) {
 	}
 
 	for _, tc := range cases {
+		tc := tc
 		t.Run(tc.mode, func(t *testing.T) {
-			t.Setenv("STEWARDKIT_TEST_EMIT_BOUNDARY_MODE", tc.mode)
-			rep, err := PrepareSweep(context.Background(), repo, SweepOptions{
-				HomeDir:     home,
+			t.Parallel()
+			subTmp := t.TempDir()
+			caseHome := filepath.Join(subTmp, "home")
+			caseRepo := filepath.Join(subTmp, "repo")
+			if err := os.MkdirAll(caseHome, 0o755); err != nil {
+				t.Fatalf("mkdir home: %v", err)
+			}
+			testutil.CopyRepoDir(t, seedRepo, caseRepo)
+			cfgCopy := *baseCfg
+			cfgCopy.Tests.Command = []string{exe, "-test.run=^TestSweepPrepHelperEmitBoundarySecrets$", "--", "emit-boundary-mode:" + tc.mode}
+			if _, err := config.WriteConfig(caseRepo, &cfgCopy, false); err != nil {
+				t.Fatalf("WriteConfig: %v", err)
+			}
+			runGitTest(t, caseRepo, "add", ".maldrek.toml")
+			runGitTest(t, caseRepo, "commit", "-m", "configure boundary secret test command")
+
+			rep, err := PrepareSweep(context.Background(), caseRepo, SweepOptions{
+				HomeDir:     caseHome,
 				DiskUsageFn: ampleDisk,
 				RunTests:    true,
 			})
@@ -3840,6 +3861,7 @@ func redundantFlag(x int) bool {
 
 	// 1. Diff-scoped --simplify (OwnerCheckinRequired = false)
 	t.Run("diff_scoped_simplify", func(t *testing.T) {
+		t.Parallel()
 		rep, err := PrepareSweep(context.Background(), repo, SweepOptions{
 			Simplify:    true,
 			HomeDir:     home,
@@ -3902,6 +3924,7 @@ func redundantFlag(x int) bool {
 
 	// 2. Scoped --simplify --scope <paths> (OwnerCheckinRequired = true)
 	t.Run("paths_scoped_simplify", func(t *testing.T) {
+		t.Parallel()
 		rep, err := PrepareSweep(context.Background(), repo, SweepOptions{
 			Simplify:    true,
 			ScopePaths:  []string{"pkg/calc"},
@@ -3944,6 +3967,7 @@ func redundantFlag(x int) bool {
 
 	// 3. Baseline --simplify --baseline (OwnerCheckinRequired = true)
 	t.Run("baseline_simplify", func(t *testing.T) {
+		t.Parallel()
 		rep, err := PrepareBaselineSweep(context.Background(), repo, BaselineOptions{
 			Simplify:    true,
 			HomeDir:     home,
@@ -4001,6 +4025,7 @@ func redundantFlag(x int) bool {
 
 	// 4. Fail-closed mutual-exclusion & scope validation errors.
 	t.Run("mutual_exclusion_and_bad_scope_fail_closed", func(t *testing.T) {
+		t.Parallel()
 		if _, err := PrepareSweep(context.Background(), repo, SweepOptions{ScopePaths: []string{"pkg/calc"}}); err == nil {
 			t.Errorf("--scope without --simplify must fail closed")
 		}
@@ -4056,6 +4081,7 @@ func redundantFlag(x int) bool {
 
 	// 6. Round 2 S3-R1-7 & S3-R1-10: Secret redaction in paths/symbols/ScopePaths and safe RenderHandoffBundle SimplifyScope rendering.
 	t.Run("secret_in_paths_symbols_and_adversarial_simplify_scope_rendering", func(t *testing.T) {
+		t.Parallel()
 		secPath := "pkg/secret_" + secret + ".go"
 		secSym := "fn_" + secret
 		rawSimp := &simplify.SimplifyReport{
@@ -4173,6 +4199,7 @@ func redundantFlag(x int) bool {
 	// for PrepareSweep(Simplify), PrepareSweep(Simplify + ScopePaths), PrepareBaselineSweep(Simplify),
 	// and RenderPreCommitBundle with IncludeSkills enabled.
 	t.Run("r2_3_secret_paths", func(t *testing.T) {
+		t.Parallel()
 		secFrag := "K7m8N9p0Q1"
 		secTok := "ghp_" + strings.Repeat(secFrag, 4)
 		secTmp := t.TempDir()
@@ -8143,6 +8170,7 @@ func TestSweepPrepUserConfigMaskedEnv(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("XDG_CONFIG_HOME masking check is POSIX-only")
 	}
+	t.Parallel()
 	home, repo := initProjectRepo(t, t.TempDir(), nil)
 	writeFile(t, filepath.Join(repo, "pkg", "worker.go"), "package pkg\nfunc Work() int { return 1 }\n")
 	runGitTest(t, repo, "add", "pkg/worker.go")
@@ -8152,11 +8180,15 @@ func TestSweepPrepUserConfigMaskedEnv(t *testing.T) {
 	if err := os.MkdirAll(maskedXDG, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", maskedXDG)
+	maskedEnv := map[string]string{
+		"HOME":            home,
+		"XDG_CONFIG_HOME": maskedXDG,
+	}
 
 	noSkills := false
 	baseRep, err := PrepareBaselineSweep(context.Background(), repo, BaselineOptions{
+		HomeDir:     home,
+		Env:         maskedEnv,
 		SkipChecks:  true,
 		DiskUsageFn: ampleDisk,
 	})
@@ -8168,6 +8200,8 @@ func TestSweepPrepUserConfigMaskedEnv(t *testing.T) {
 	}
 
 	baseNoSkillsRep, err := PrepareBaselineSweep(context.Background(), repo, BaselineOptions{
+		HomeDir:       home,
+		Env:           maskedEnv,
 		SkipChecks:    true,
 		IncludeSkills: &noSkills,
 		DiskUsageFn:   ampleDisk,
@@ -8181,6 +8215,8 @@ func TestSweepPrepUserConfigMaskedEnv(t *testing.T) {
 	}
 
 	simpRep, err := prepareSimplifyScopeSweep(context.Background(), repo, SweepOptions{
+		HomeDir:     home,
+		Env:         maskedEnv,
 		SkipChecks:  true,
 		Simplify:    true,
 		ScopePaths:  []string{"pkg/worker.go"},
@@ -8194,6 +8230,8 @@ func TestSweepPrepUserConfigMaskedEnv(t *testing.T) {
 	}
 
 	simpNoSkillsRep, err := prepareSimplifyScopeSweep(context.Background(), repo, SweepOptions{
+		HomeDir:       home,
+		Env:           maskedEnv,
 		SkipChecks:    true,
 		Simplify:      true,
 		ScopePaths:    []string{"pkg/worker.go"},
@@ -9971,7 +10009,7 @@ func TestSweepPrepUntouchedPackagesFreezeAndDecoupledHygiene(t *testing.T) {
 		}
 		cfg.Workflow.FindingsHygieneMode = "off"
 		cfg.Workflow.NonConvergenceMode = "enforce"
-		pf, errNote, pfCheck, ncCheck := loadPriorFindingsForPreCommit(context.Background(), repo, cfg, home, "feat/test", false)
+		pf, errNote, pfCheck, ncCheck := loadPriorFindingsForPreCommit(context.Background(), repo, cfg, home, nil, "", "feat/test", false)
 		if errNote != "" || pf == nil {
 			t.Fatalf("unexpected error loading prior findings: errNote=%q pf=%+v", errNote, pf)
 		}
@@ -10030,7 +10068,7 @@ func TestPreCommitSkipsPriorFindingsWhenBothModesOff(t *testing.T) {
 	cfg.Workflow.FindingsHygieneMode = "off"
 	cfg.Workflow.NonConvergenceMode = "off"
 
-	pf, errNote, pfCheck, ncCheck := loadPriorFindingsForPreCommit(context.Background(), repo, cfg, home, "feat/test", false)
+	pf, errNote, pfCheck, ncCheck := loadPriorFindingsForPreCommit(context.Background(), repo, cfg, home, nil, "", "feat/test", false)
 	if errNote != "" || ncCheck != nil {
 		t.Fatalf("expected empty errNote and nil ncCheck when both modes off, got errNote=%q ncCheck=%+v", errNote, ncCheck)
 	}
@@ -10057,7 +10095,7 @@ func TestPreCommitSkipsPriorFindingsWhenBothModesOff(t *testing.T) {
 		"",
 	}, "\n"))
 	cfg.Workflow.NonConvergenceMode = "enforce"
-	pf2, errNote2, pfCheck2, ncCheck2 := loadPriorFindingsForPreCommit(context.Background(), repo, cfg, home, "feat/test", false)
+	pf2, errNote2, pfCheck2, ncCheck2 := loadPriorFindingsForPreCommit(context.Background(), repo, cfg, home, nil, "", "feat/test", false)
 	if errNote2 != "" || pf2 == nil {
 		t.Fatalf("unexpected error when non_convergence_mode=enforce: errNote=%q pf=%+v", errNote2, pf2)
 	}
@@ -10546,6 +10584,7 @@ func TestPreCommitBlockedRenameAndCopyExcludeBothEndpoints(t *testing.T) {
 	matcher := gitutil.CompileBlockedStagedGlobs([]string{".env"})
 
 	t.Run("unit_rename_and_copy_exclude_both_endpoints", func(t *testing.T) {
+		t.Parallel()
 		raw := "R100\x00.env\x00config.txt\x00C095\x00.env\x00copied.txt\x00"
 		rev, _, blockedRel, excl, trackedRev, blockedExcl := parsePreCommitTrackedNameStatusZ(
 			raw, "", nil, matcher, false,
@@ -10570,6 +10609,7 @@ func TestPreCommitBlockedRenameAndCopyExcludeBothEndpoints(t *testing.T) {
 	})
 
 	t.Run("git_mv_blocked_to_nonblocked", func(t *testing.T) {
+		t.Parallel()
 		home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
 			cfg.Git.BlockedStagedGlobs = []string{".env"}
 		})
@@ -10595,6 +10635,7 @@ func TestPreCommitBlockedRenameAndCopyExcludeBothEndpoints(t *testing.T) {
 	})
 
 	t.Run("staged_git_mv_with_heavy_worktree_edits", func(t *testing.T) {
+		t.Parallel()
 		home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
 			cfg.Git.BlockedStagedGlobs = []string{".env"}
 		})
@@ -10623,6 +10664,7 @@ func TestPreCommitBlockedRenameAndCopyExcludeBothEndpoints(t *testing.T) {
 	})
 
 	t.Run("unborn_head_excludes_blocked_paired_target_in_divergent_diff", func(t *testing.T) {
+		t.Parallel()
 		repo := t.TempDir()
 		testutil.CloneGitRepo(t, repo, "main")
 		writeFile(t, filepath.Join(repo, "config.txt"), "INITIAL=clean\n")
@@ -10658,6 +10700,7 @@ func TestPreCommitBlockedRenameAndCopyExcludeBothEndpoints(t *testing.T) {
 	})
 
 	t.Run("cross_boundary_exempt_to_nonexempt_rename_preserves_diff", func(t *testing.T) {
+		t.Parallel()
 		home, repo := initProjectRepo(t, t.TempDir(), nil)
 		baseNote := "# Note\n\nline one shared content\nline two shared content\nline three shared content\nline four shared content\n"
 		editedNote := "# Note\n\nline one shared content\nline two shared content\nline three shared content\nline four shared content\nstaged edit\n"
@@ -10689,6 +10732,7 @@ func TestPreCommitBlockedRenameAndCopyExcludeBothEndpoints(t *testing.T) {
 	})
 
 	t.Run("head_to_worktree_blocked_rename_with_staged_target", func(t *testing.T) {
+		t.Parallel()
 		home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
 			cfg.Git.BlockedStagedGlobs = []string{".env"}
 		})
@@ -10717,7 +10761,9 @@ func TestPreCommitBlockedRenameAndCopyExcludeBothEndpoints(t *testing.T) {
 	})
 
 	t.Run("blocked_rename_involving_exempt_path_both_directions", func(t *testing.T) {
+		t.Parallel()
 		t.Run("head_to_worktree_with_staged_exempt_target", func(t *testing.T) {
+			t.Parallel()
 			home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
 				cfg.Git.BlockedStagedGlobs = []string{".env"}
 			})
@@ -10747,6 +10793,7 @@ func TestPreCommitBlockedRenameAndCopyExcludeBothEndpoints(t *testing.T) {
 		})
 
 		t.Run("staged_git_mv_to_exempt_with_heavy_worktree_edit", func(t *testing.T) {
+			t.Parallel()
 			home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
 				cfg.Git.BlockedStagedGlobs = []string{".env"}
 			})
@@ -10879,7 +10926,7 @@ func TestSweepPrepErrorRenderInlineCodeAndWriteBundleSafelyRedaction(t *testing.
 
 	// 2. writeBundleSafely error redaction
 	repo := t.TempDir()
-	_, err := writeBundleSafely(filepath.Join(repo, fullSecret)+"/", repo, "# bundle\n")
+	_, err := writeBundleSafely(filepath.Join(repo, fullSecret)+"/", repo, "# bundle\n", nil, "")
 	if err == nil {
 		t.Fatalf("expected writeBundleSafely to fail on trailing slash")
 	}
@@ -11056,5 +11103,379 @@ func TestPreparePreCommitUnbornGitDirEnvOverrideEnv(t *testing.T) {
 	}
 	if st.hasHead {
 		t.Fatalf("expected unborn external GIT_DIR to report hasHead=false, got headSHA=%q", st.headSHA)
+	}
+}
+
+func TestSweepPrepEnvPropagationAcrossSubflows(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tmp := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(tmp); err == nil {
+		tmp = resolved
+	}
+	envHome := filepath.Join(tmp, "sweepprep-env-home-sentinel")
+	xdgCfg := filepath.Join(envHome, ".config")
+	localData := filepath.Join(envHome, ".local")
+	xdgCache := filepath.Join(envHome, ".cache")
+	xdgState := filepath.Join(envHome, ".local", "state")
+	for _, d := range []string{xdgCfg, localData, xdgCache, xdgState} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := map[string]string{
+		"HOME":                   envHome,
+		"USERPROFILE":            envHome,
+		"XDG_CONFIG_HOME":        xdgCfg,
+		"APPDATA":                xdgCfg,
+		"LOCALAPPDATA":           localData,
+		"XDG_CACHE_HOME":         xdgCache,
+		"XDG_STATE_HOME":         xdgState,
+		"MALDREK_HARNESS":        "codex",
+		"MALDREK_CONTEXT_TOKENS": "120000",
+	}
+
+	repo := filepath.Join(tmp, "repo")
+	testutil.CloneGitRepo(t, repo, "main")
+	light := "light"
+	single := "single-agent"
+	f := false
+	zero := 0.0
+	if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
+		Profile:                 &light,
+		OrchestrationMode:       &single,
+		RequireSpecialistSkills: &f,
+		RequireTestsDocParity:   &f,
+		MinFreeDiskGB:           &zero,
+	}); err != nil {
+		t.Fatalf("InitRepo: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "pkg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "pkg", "a.go"), []byte("package pkg\nfunc A() int { return 1 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, repo, "add", "-A")
+	runGitTest(t, repo, "commit", "-m", "initial")
+	testutil.SetBranchPureFS(t, repo, "feat/env-prop")
+	if err := os.WriteFile(filepath.Join(repo, "pkg", "a.go"), []byte("package pkg\nfunc A() int { return 2 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, repo, "add", "-A")
+	runGitTest(t, repo, "commit", "-m", "update a")
+
+	// Write a custom spec and custom rubric under envHome referenced via "~/" paths.
+	specFile := filepath.Join(envHome, "branch-spec.md")
+	if err := os.WriteFile(specFile, []byte("# Branch Spec\n\nHermetic env propagation.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rubricFile := filepath.Join(envHome, "audit-rubric.md")
+	if err := os.WriteFile(rubricFile, []byte("# Env Rubric\n\nVerify env propagation.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. PrepareSweep with Freeze, MALDREK_HARNESS, tilde OutPath, and tilde ArchSpecPath.
+	diffOut := "~/diff-bundle.md"
+	base := "main"
+	diffReport, err := PrepareSweep(ctx, repo, SweepOptions{
+		BaseRef:      &base,
+		OutPath:      &diffOut,
+		Freeze:       true,
+		ArchSpecPath: "~/branch-spec.md",
+		Env:          env,
+		DiskUsageFn:  ampleDisk,
+	})
+	if err != nil {
+		t.Fatalf("PrepareSweep: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(envHome, "diff-bundle.md")); err != nil {
+		t.Fatalf("expected diff-bundle.md under envHome: %v", err)
+	}
+	if diffReport.ArchitectSpec == nil || !strings.Contains(diffReport.ArchitectSpec.Path, envHome) {
+		t.Errorf("expected architect spec resolved under envHome, got %+v", diffReport.ArchitectSpec)
+	}
+	if freeze, ferr := sweepreceipt.ReadFreezeState(ctx, repo, sweepreceipt.FreezeOptions{Env: env}); ferr != nil || freeze == nil || !freeze.Active {
+		t.Fatalf("expected active freeze under env, got freeze=%+v err=%v", freeze, ferr)
+	}
+	if _, err := sweepreceipt.ReleaseFreeze(ctx, repo, sweepreceipt.FreezeOptions{Env: env}); err != nil {
+		t.Fatalf("ReleaseFreeze: %v", err)
+	}
+
+	// 2. PrepareBaselineSweep with tilde OutPath and Env.
+	baseOut := "~/baseline-bundle.md"
+	if _, err := PrepareBaselineSweep(ctx, repo, BaselineOptions{
+		OutPath:     &baseOut,
+		SkipChecks:  true,
+		Env:         env,
+		DiskUsageFn: ampleDisk,
+	}); err != nil {
+		t.Fatalf("PrepareBaselineSweep: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(envHome, "baseline-bundle.md")); err != nil {
+		t.Fatalf("expected baseline-bundle.md under envHome: %v", err)
+	}
+
+	// 3. prepareSimplifyScopeSweep with tilde OutPath and Env.
+	simpOut := "~/simplify-bundle.md"
+	if _, err := prepareSimplifyScopeSweep(ctx, repo, SweepOptions{
+		OutPath:     &simpOut,
+		SkipChecks:  true,
+		Simplify:    true,
+		ScopePaths:  []string{"pkg/a.go"},
+		Env:         env,
+		DiskUsageFn: ampleDisk,
+	}); err != nil {
+		t.Fatalf("prepareSimplifyScopeSweep: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(envHome, "simplify-bundle.md")); err != nil {
+		t.Fatalf("expected simplify-bundle.md under envHome: %v", err)
+	}
+
+	// 4. preparePreCommitSweep with tilde OutPath and Env (dirty working tree edit).
+	if err := os.WriteFile(filepath.Join(repo, "pkg", "a.go"), []byte("package pkg\nfunc A() int { return 3 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pcOut := "~/precommit-bundle.md"
+	if _, err := preparePreCommitSweep(ctx, repo, SweepOptions{
+		BaseRef:     &base,
+		OutPath:     &pcOut,
+		SkipChecks:  true,
+		PreCommit:   true,
+		Env:         env,
+		DiskUsageFn: ampleDisk,
+	}); err != nil {
+		t.Fatalf("preparePreCommitSweep: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(envHome, "precommit-bundle.md")); err != nil {
+		t.Fatalf("expected precommit-bundle.md under envHome: %v", err)
+	}
+
+	// 5. PrepareAudit with tilde Rubric, tilde OutPath, and MALDREK_CONTEXT_TOKENS from Env.
+	auditRes, err := PrepareAudit(ctx, AuditPrepOptions{
+		RepoRoot:    repo,
+		Rubric:      "~/audit-rubric.md",
+		BaseRef:     "main",
+		OutPath:     "~/audit-bundle.md",
+		ResolveOpts: config.ResolveOptions{Env: env},
+	})
+	if err != nil {
+		t.Fatalf("PrepareAudit: %v", err)
+	}
+	if auditRes.SessionPath != "" && !strings.HasPrefix(auditRes.SessionPath, envHome) {
+		t.Errorf("PrepareAudit SessionPath = %q, want prefix %q", auditRes.SessionPath, envHome)
+	}
+	if gotTokens, _, tokErr := ResolveEffectiveContextTokens(nil, SweepOptions{Env: env}); tokErr != nil || gotTokens != 120000 {
+		t.Errorf("ResolveEffectiveContextTokens(env) = (%d, %v), want (120000, nil)", gotTokens, tokErr)
+	}
+	auditBytes, err := os.ReadFile(filepath.Join(envHome, "audit-bundle.md"))
+	if err != nil {
+		t.Fatalf("expected audit-bundle.md under envHome: %v", err)
+	}
+	if !strings.Contains(string(auditBytes), "Env Rubric") {
+		t.Errorf("expected custom rubric text in audit-bundle.md:\n%s", string(auditBytes))
+	}
+}
+
+func TestSweepPrepTildeRepoRootAndOptionsHonorInjectedEnv(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	tmp := t.TempDir()
+	envHome := filepath.Join(tmp, "sweepprep-tilde-home-sentinel")
+	repo := filepath.Join(envHome, "repo")
+	altHome := filepath.Join(envHome, "home")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(altHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resolvedEnvHome, err := filepath.EvalSymlinks(envHome)
+	if err != nil {
+		resolvedEnvHome = envHome
+	}
+	env := map[string]string{
+		"HOME":            resolvedEnvHome,
+		"USERPROFILE":     resolvedEnvHome,
+		"XDG_CONFIG_HOME": filepath.Join(resolvedEnvHome, ".config"),
+		"APPDATA":         filepath.Join(resolvedEnvHome, ".config"),
+		"LOCALAPPDATA":    filepath.Join(resolvedEnvHome, ".local"),
+		"XDG_CACHE_HOME":  filepath.Join(resolvedEnvHome, ".cache"),
+		"XDG_STATE_HOME":  filepath.Join(resolvedEnvHome, ".local", "state"),
+	}
+
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Bar.RequireTestsDocParity = false
+	cfg.Hygiene.MinFreeDiskGB = 0
+	cfg.Git.DefaultBranch = "main"
+	testutil.CloneGitRepo(t, repo, "main")
+	if _, err := config.WriteConfig(repo, cfg, false); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(repo, "pkg", "a.go"), "package pkg\nfunc A() int { return 1 }\n")
+	runGitTest(t, repo, "add", "-A")
+	runGitTest(t, repo, "commit", "-m", "initial")
+	testutil.SetBranchPureFS(t, repo, "feat/sp-tilde-env")
+	writeFile(t, filepath.Join(repo, "pkg", "a.go"), "package pkg\nfunc A() int { return 2 }\n")
+	runGitTest(t, repo, "add", "pkg/a.go")
+	runGitTest(t, repo, "commit", "-m", "update a")
+	writeFile(t, filepath.Join(resolvedEnvHome, "audit-rubric.md"), "# Env Rubric\n")
+
+	base := "main"
+	emptyEnv := map[string]string{}
+
+	// 1. PrepareSweep with ~/repo, HomeDir: "~/home", OutPath: "~/sweep.md".
+	sweepOut := "~/sweep.md"
+	if _, err := PrepareSweep(ctx, "~/repo", SweepOptions{
+		BaseRef:       &base,
+		HomeDir:       "~/home",
+		OutPath:       &sweepOut,
+		SkipChecks:    true,
+		IncludeSkills: Bool(false),
+		Env:           env,
+		Platform:      "linux",
+		DiskUsageFn:   ampleDisk,
+	}); err != nil {
+		t.Fatalf("PrepareSweep(~/repo, env) error: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(resolvedEnvHome, "sweep.md")); err != nil {
+		t.Fatalf("expected sweep.md under envHome: %v", err)
+	}
+	if _, err := PrepareSweep(ctx, "~/repo", SweepOptions{
+		BaseRef:       &base,
+		HomeDir:       "~/home",
+		OutPath:       &sweepOut,
+		SkipChecks:    true,
+		IncludeSkills: Bool(false),
+		Env:           emptyEnv,
+		Platform:      "linux",
+		DiskUsageFn:   ampleDisk,
+	}); err == nil {
+		t.Fatal("expected PrepareSweep to fail closed on empty explicit Env")
+	}
+
+	// 2. PrepareBaselineSweep with ~/repo, HomeDir: "~/home", OutPath: "~/baseline.md".
+	baseOut := "~/baseline.md"
+	if _, err := PrepareBaselineSweep(ctx, "~/repo", BaselineOptions{
+		HomeDir:       "~/home",
+		OutPath:       &baseOut,
+		SkipChecks:    true,
+		IncludeSkills: Bool(false),
+		Env:           env,
+		Platform:      "linux",
+		DiskUsageFn:   ampleDisk,
+	}); err != nil {
+		t.Fatalf("PrepareBaselineSweep(~/repo, env) error: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(resolvedEnvHome, "baseline.md")); err != nil {
+		t.Fatalf("expected baseline.md under envHome: %v", err)
+	}
+	if _, err := PrepareBaselineSweep(ctx, "~/repo", BaselineOptions{
+		HomeDir:       "~/home",
+		OutPath:       &baseOut,
+		SkipChecks:    true,
+		IncludeSkills: Bool(false),
+		Env:           emptyEnv,
+		Platform:      "linux",
+		DiskUsageFn:   ampleDisk,
+	}); err == nil {
+		t.Fatal("expected PrepareBaselineSweep to fail closed on empty explicit Env")
+	}
+
+	// 3. prepareSimplifyScopeSweep with ~/repo, HomeDir: "~/home", OutPath: "~/simplify.md".
+	simpOut := "~/simplify.md"
+	if _, err := prepareSimplifyScopeSweep(ctx, "~/repo", SweepOptions{
+		HomeDir:       "~/home",
+		OutPath:       &simpOut,
+		SkipChecks:    true,
+		Simplify:      true,
+		ScopePaths:    []string{"pkg/a.go"},
+		IncludeSkills: Bool(false),
+		Env:           env,
+		Platform:      "linux",
+		DiskUsageFn:   ampleDisk,
+	}); err != nil {
+		t.Fatalf("prepareSimplifyScopeSweep(~/repo, env) error: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(resolvedEnvHome, "simplify.md")); err != nil {
+		t.Fatalf("expected simplify.md under envHome: %v", err)
+	}
+	if _, err := prepareSimplifyScopeSweep(ctx, "~/repo", SweepOptions{
+		HomeDir:       "~/home",
+		OutPath:       &simpOut,
+		SkipChecks:    true,
+		Simplify:      true,
+		ScopePaths:    []string{"pkg/a.go"},
+		IncludeSkills: Bool(false),
+		Env:           emptyEnv,
+		Platform:      "linux",
+		DiskUsageFn:   ampleDisk,
+	}); err == nil {
+		t.Fatal("expected prepareSimplifyScopeSweep to fail closed on empty explicit Env")
+	}
+
+	// 4. preparePreCommitSweep with ~/repo, HomeDir: "~/home", OutPath: "~/precommit.md".
+	writeFile(t, filepath.Join(repo, "pkg", "a.go"), "package pkg\nfunc A() int { return 3 }\n")
+	pcOut := "~/precommit.md"
+	if _, err := preparePreCommitSweep(ctx, "~/repo", SweepOptions{
+		BaseRef:       &base,
+		HomeDir:       "~/home",
+		OutPath:       &pcOut,
+		SkipChecks:    true,
+		PreCommit:     true,
+		IncludeSkills: Bool(false),
+		Env:           env,
+		Platform:      "linux",
+		DiskUsageFn:   ampleDisk,
+	}); err != nil {
+		t.Fatalf("preparePreCommitSweep(~/repo, env) error: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(resolvedEnvHome, "precommit.md")); err != nil {
+		t.Fatalf("expected precommit.md under envHome: %v", err)
+	}
+	if _, err := preparePreCommitSweep(ctx, "~/repo", SweepOptions{
+		BaseRef:       &base,
+		HomeDir:       "~/home",
+		OutPath:       &pcOut,
+		SkipChecks:    true,
+		PreCommit:     true,
+		IncludeSkills: Bool(false),
+		Env:           emptyEnv,
+		Platform:      "linux",
+		DiskUsageFn:   ampleDisk,
+	}); err == nil {
+		t.Fatal("expected preparePreCommitSweep to fail closed on empty explicit Env")
+	}
+
+	// 5. PrepareAudit with ~/repo, HomeDir: "~/home", Rubric: "~/audit-rubric.md", OutPath: "~/audit.md".
+	if _, err := PrepareAudit(ctx, AuditPrepOptions{
+		RepoRoot:    "~/repo",
+		Rubric:      "~/audit-rubric.md",
+		BaseRef:     "main",
+		OutPath:     "~/audit.md",
+		ResolveOpts: config.ResolveOptions{HomeDir: "~/home", Env: env, Platform: "linux"},
+	}); err != nil {
+		t.Fatalf("PrepareAudit(~/repo, env) error: %v", err)
+	}
+	auditBytes, err := os.ReadFile(filepath.Join(resolvedEnvHome, "audit.md"))
+	if err != nil {
+		t.Fatalf("expected audit.md under envHome: %v", err)
+	}
+	if !strings.Contains(string(auditBytes), "Env Rubric") {
+		t.Errorf("expected custom rubric in audit.md:\n%s", string(auditBytes))
+	}
+	if _, err := PrepareAudit(ctx, AuditPrepOptions{
+		RepoRoot:    "~/repo",
+		Rubric:      "~/audit-rubric.md",
+		BaseRef:     "main",
+		OutPath:     "~/audit.md",
+		ResolveOpts: config.ResolveOptions{HomeDir: "~/home", Env: emptyEnv, Platform: "linux"},
+	}); err == nil {
+		t.Fatal("expected PrepareAudit to fail closed on empty explicit Env")
 	}
 }

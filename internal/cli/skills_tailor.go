@@ -46,7 +46,7 @@ func (a *App) newSkillsBlueprintsCommand() *cobra.Command {
 			}
 
 			if presetsFlag {
-				_, _, cfg, err := loadTailorRepoConfig(cmd.Context(), repoFlag, common.home)
+				_, _, cfg, err := a.loadTailorRepoConfig(cmd.Context(), repoFlag, common.home)
 				if err != nil {
 					return a.emitError("skills blueprints", err, common.asJSON)
 				}
@@ -74,11 +74,15 @@ func (a *App) newSkillsBlueprintsCommand() *cobra.Command {
 				return nil
 			}
 
-			homeDir, err := resolveHomeFlag(common.home)
+			homeDir, err := a.resolveHomeFlag(common.home)
 			if err != nil {
 				return a.emitError("skills blueprints", err, common.asJSON)
 			}
-			repo, err := config.FindRepoRoot(repoFlag)
+			expandedRepo, err := config.ExpandUserWithEnv(repoFlag, a.envMap(), "")
+			if err != nil {
+				return a.emitError("skills blueprints", err, common.asJSON)
+			}
+			repo, err := config.FindRepoRootWithEnv(expandedRepo, a.envMap(), "")
 			if err != nil {
 				return a.emitError("skills blueprints", err, common.asJSON)
 			}
@@ -86,7 +90,7 @@ func (a *App) newSkillsBlueprintsCommand() *cobra.Command {
 				return a.emitError("skills blueprints", err, common.asJSON)
 			}
 
-			selectedHarnesses, err := resolveOptionalHarnessesWithEnv(cmd.Flags(), harnessFlags)
+			selectedHarnesses, err := a.resolveOptionalHarnessesWithEnv(cmd.Flags(), harnessFlags)
 			if err != nil {
 				return a.emitError("skills blueprints", err, common.asJSON)
 			}
@@ -96,6 +100,7 @@ func (a *App) newSkillsBlueprintsCommand() *cobra.Command {
 				Kind:             kindFlag,
 				CacheDirOverride: strings.TrimSpace(cacheDirFlag),
 				HomeDir:          homeDir,
+				Env:              a.envMap(),
 				Harnesses:        selectedHarnesses,
 			})
 			if err != nil {
@@ -216,7 +221,7 @@ func (a *App) newSkillsTailorBriefCommand() *cobra.Command {
 				return a.emitError("skills tailor-brief", err, common.asJSON)
 			}
 
-			tailorCtx, err := loadTailorRepoContext(cmd.Context(), repoFlag, common.home)
+			tailorCtx, err := a.loadTailorRepoContext(cmd.Context(), repoFlag, common.home)
 			if err != nil {
 				return a.emitError("skills tailor-brief", err, common.asJSON)
 			}
@@ -256,7 +261,7 @@ func (a *App) newSkillsTailorBriefCommand() *cobra.Command {
 				if strings.HasSuffix(trimmedOut, "/") || (runtime.GOOS == "windows" && strings.HasSuffix(trimmedOut, `\`)) {
 					return a.emitError("skills tailor-brief", &skills.SkillsError{Msg: fmt.Sprintf("output path must not end with a path separator: %s", outFlag)}, common.asJSON)
 				}
-				expandedOut, expErr := config.ExpandUser(trimmedOut)
+				expandedOut, expErr := config.ExpandUserWithEnv(trimmedOut, a.envMap(), "")
 				if expErr != nil {
 					return a.emitError("skills tailor-brief", expErr, common.asJSON)
 				}
@@ -369,7 +374,7 @@ func (a *App) newSkillsValidateCommand() *cobra.Command {
 				}
 			}
 
-			homeDir, err := resolveHomeFlag(common.home)
+			homeDir, err := a.resolveHomeFlag(common.home)
 			if err != nil {
 				return a.emitError("skills validate", err, common.asJSON)
 			}
@@ -379,12 +384,17 @@ func (a *App) newSkillsValidateCommand() *cobra.Command {
 				if allCache {
 					storage = skills.TailoredStorageCache
 				}
+				expandedRepo, err := config.ExpandUserWithEnv(repoFlag, a.envMap(), "")
+				if err != nil {
+					return a.emitError("skills validate", err, common.asJSON)
+				}
 				report, err := skills.ValidateTailoredStoreBatch(cmd.Context(), skills.BatchValidationOptions{
-					RepoRoot:          repoFlag,
+					RepoRoot:          expandedRepo,
 					Storage:           storage,
 					StrictFingerprint: strictFingerprint,
 					CacheDirOverride:  cacheDirFlag,
 					HomeDir:           homeDir,
+					Env:               a.envMap(),
 				})
 				if err != nil {
 					return a.emitError("skills validate", err, common.asJSON)
@@ -450,9 +460,14 @@ func (a *App) newSkillsValidateCommand() *cobra.Command {
 				Domain:            domainFlag,
 				StrictFingerprint: strictFingerprint,
 				HomeDir:           homeDir,
+				Env:               a.envMap(),
 			}
 			if !noRepo {
-				repo, err := config.FindRepoRoot(repoFlag)
+				expandedRepo, err := config.ExpandUserWithEnv(repoFlag, a.envMap(), "")
+				if err != nil {
+					return a.emitError("skills validate", err, common.asJSON)
+				}
+				repo, err := config.FindRepoRootWithEnv(expandedRepo, a.envMap(), "")
 				if err != nil {
 					return a.emitError("skills validate", err, common.asJSON)
 				}
@@ -542,7 +557,7 @@ func (a *App) newSkillsPromoteCommand() *cobra.Command {
 				return a.emitError("skills promote", &skills.SkillsError{Msg: "promote source domain or path must be non-empty"}, common.asJSON)
 			}
 
-			repo, homeDir, cfg, err := loadTailorRepoConfig(cmd.Context(), repoFlag, common.home)
+			repo, homeDir, cfg, err := a.loadTailorRepoConfig(cmd.Context(), repoFlag, common.home)
 			if err != nil {
 				return a.emitError("skills promote", err, common.asJSON)
 			}
@@ -563,10 +578,12 @@ func (a *App) newSkillsPromoteCommand() *cobra.Command {
 					CacheDirOverride: cacheDirFlag,
 					StorageOverride:  storageFlag,
 					HomeDir:          homeDir,
+					Env:              a.envMap(),
 				},
 				Target:    toFlag,
 				Harnesses: selectedHarnesses,
 				HomeDir:   homeDir,
+				Env:       a.envMap(),
 				Force:     forceFlag,
 				DryRun:    common.dryRun,
 			}
@@ -640,7 +657,7 @@ func (a *App) newSkillsCacheCommand() *cobra.Command {
 	)
 
 	runList := func(cmd *cobra.Command, _ []string) error {
-		tailorCtx, err := loadTailorRepoContext(cmd.Context(), repoFlag, common.home)
+		tailorCtx, err := a.loadTailorRepoContext(cmd.Context(), repoFlag, common.home)
 		if err != nil {
 			return a.emitError("skills cache list", err, common.asJSON)
 		}
@@ -723,7 +740,7 @@ func (a *App) newSkillsCacheCommand() *cobra.Command {
 	}
 
 	runPrune := func(cmd *cobra.Command, _ []string) error {
-		tailorCtx, err := loadTailorRepoContext(cmd.Context(), repoFlag, common.home)
+		tailorCtx, err := a.loadTailorRepoContext(cmd.Context(), repoFlag, common.home)
 		if err != nil {
 			return a.emitError("skills cache prune", err, common.asJSON)
 		}
@@ -736,7 +753,7 @@ func (a *App) newSkillsCacheCommand() *cobra.Command {
 	}
 
 	runClear := func(cmd *cobra.Command, _ []string) error {
-		repo, homeDir, cfg, err := loadTailorRepoConfig(cmd.Context(), repoFlag, common.home)
+		repo, homeDir, cfg, err := a.loadTailorRepoConfig(cmd.Context(), repoFlag, common.home)
 		if err != nil {
 			return a.emitError("skills cache clear", err, common.asJSON)
 		}
@@ -746,6 +763,7 @@ func (a *App) newSkillsCacheCommand() *cobra.Command {
 			CacheDirOverride: cacheDirFlag,
 			StorageOverride:  string(skills.TailoredStorageCache),
 			HomeDir:          homeDir,
+			Env:              a.envMap(),
 		}
 		res, err := skills.ClearTailoredCache(storeOpts)
 		if err != nil {
@@ -825,6 +843,7 @@ func (a *App) emitCacheCleanResult(command string, res *skills.TailorCacheCleanR
 
 type tailorRepoContext struct {
 	homeDir string
+	env     map[string]string
 	cfg     *config.Config
 	pkt     *skills.RepoContextPacket
 }
@@ -836,22 +855,27 @@ func (c *tailorRepoContext) storeOptions(cacheDirOverride, storageOverride strin
 		CacheDirOverride: cacheDirOverride,
 		StorageOverride:  storageOverride,
 		HomeDir:          c.homeDir,
+		Env:              c.env,
 	}
 }
 
-func loadTailorRepoConfig(ctx context.Context, repoFlag, homeFlag string) (string, string, *config.Config, error) {
-	repo, err := config.FindRepoRoot(repoFlag)
+func (a *App) loadTailorRepoConfig(ctx context.Context, repoFlag, homeFlag string) (string, string, *config.Config, error) {
+	expandedRepo, err := config.ExpandUserWithEnv(repoFlag, a.envMap(), "")
+	if err != nil {
+		return "", "", nil, err
+	}
+	repo, err := config.FindRepoRootWithEnv(expandedRepo, a.envMap(), "")
 	if err != nil {
 		return "", "", nil, err
 	}
 	if err := verifyCLIRepoDir(repo, repoFlag); err != nil {
 		return "", "", nil, err
 	}
-	homeDir, err := resolveHomeFlag(homeFlag)
+	homeDir, err := a.resolveHomeFlag(homeFlag)
 	if err != nil {
 		return "", "", nil, err
 	}
-	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: homeDir})
+	cfg, err := config.Load(ctx, repo, a.loadOpts(homeDir))
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -861,28 +885,33 @@ func loadTailorRepoConfig(ctx context.Context, repoFlag, homeFlag string) (strin
 	return repo, homeDir, cfg, nil
 }
 
-func loadTailorRepoContext(ctx context.Context, repoFlag, homeFlag string) (*tailorRepoContext, error) {
-	repo, err := config.FindRepoRoot(repoFlag)
+func (a *App) loadTailorRepoContext(ctx context.Context, repoFlag, homeFlag string) (*tailorRepoContext, error) {
+	expandedRepo, err := config.ExpandUserWithEnv(repoFlag, a.envMap(), "")
 	if err != nil {
 		return nil, err
 	}
-	homeDir, err := resolveHomeFlag(homeFlag)
+	repo, err := config.FindRepoRootWithEnv(expandedRepo, a.envMap(), "")
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: homeDir})
+	homeDir, err := a.resolveHomeFlag(homeFlag)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := config.Load(ctx, repo, a.loadOpts(homeDir))
 	if err != nil {
 		return nil, err
 	}
 	if cfg.Mode == config.ModeExcluded {
 		return nil, &skills.SkillsError{Msg: "directory is excluded by user config (projectless.exclude_paths)"}
 	}
-	pkt, err := skills.InspectRepoContext(ctx, repo, cfg, skills.TailorContextOptions{})
+	pkt, err := skills.InspectRepoContext(ctx, repo, cfg, skills.TailorContextOptions{Env: a.envMap()})
 	if err != nil {
 		return nil, err
 	}
 	return &tailorRepoContext{
 		homeDir: homeDir,
+		env:     a.envMap(),
 		cfg:     cfg,
 		pkt:     pkt,
 	}, nil

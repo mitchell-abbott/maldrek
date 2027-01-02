@@ -217,6 +217,7 @@ type ValidateSpecOptions struct {
 	Effort    string
 	Harness   string
 	Env       map[string]string
+	Platform  string
 }
 
 // SpecValidationResult is the structured result of ValidateArchitectSpec.
@@ -647,7 +648,7 @@ func ValidateArchitectSpec(
 
 	// 5. New package/subsystem directory detection (gracefully skipped if repoRoot == "").
 	if strings.TrimSpace(repoRoot) != "" && len(proposedEntries) > 0 {
-		res.OwnerCheckinReasons = append(res.OwnerCheckinReasons, detectNewPackagesOrSubsystems(repoRoot, cfg, proposedEntries)...)
+		res.OwnerCheckinReasons = append(res.OwnerCheckinReasons, detectNewPackagesOrSubsystems(repoRoot, cfg, proposedEntries, opts.Env, opts.Platform)...)
 	}
 
 	// 6. Open Decisions / Unvetted Dependencies detection under Hard-Blocker & Trust-Boundary Check.
@@ -1024,8 +1025,8 @@ func hasDotDotSegment(p string) bool {
 	return false
 }
 
-func resolveEffectiveSpecRepoRoot(repoRoot string, cfg *config.Config) (string, error) {
-	expandedRepo, err := config.ExpandUser(repoRoot)
+func resolveEffectiveSpecRepoRoot(repoRoot string, cfg *config.Config, env map[string]string, platform string) (string, error) {
+	expandedRepo, err := config.ExpandUserWithEnv(repoRoot, env, platform)
 	if err != nil {
 		return "", err
 	}
@@ -1050,8 +1051,8 @@ var canonicalPackageContainerRoots = []string{
 	"packages", "crates", "apps", "services", "modules",
 }
 
-func detectNewPackagesOrSubsystems(repoRoot string, cfg *config.Config, proposedEntries []proposedPathEntry) []string {
-	return detectNewPackagesOrSubsystemsForOS(repoRoot, cfg, proposedEntries, runtime.GOOS == "darwin" || runtime.GOOS == "windows")
+func detectNewPackagesOrSubsystems(repoRoot string, cfg *config.Config, proposedEntries []proposedPathEntry, env map[string]string, platform string) []string {
+	return detectNewPackagesOrSubsystemsForOSWithEnv(repoRoot, cfg, proposedEntries, runtime.GOOS == "darwin" || runtime.GOOS == "windows", env, platform)
 }
 
 func detectNewPackagesOrSubsystemsForOS(
@@ -1059,6 +1060,17 @@ func detectNewPackagesOrSubsystemsForOS(
 	cfg *config.Config,
 	proposedEntries []proposedPathEntry,
 	caseInsensitive bool,
+) []string {
+	return detectNewPackagesOrSubsystemsForOSWithEnv(repoRoot, cfg, proposedEntries, caseInsensitive, nil, "")
+}
+
+func detectNewPackagesOrSubsystemsForOSWithEnv(
+	repoRoot string,
+	cfg *config.Config,
+	proposedEntries []proposedPathEntry,
+	caseInsensitive bool,
+	env map[string]string,
+	platform string,
 ) []string {
 	type pkgCandidate struct {
 		container string
@@ -1106,7 +1118,7 @@ func detectNewPackagesOrSubsystemsForOS(
 		return nil
 	}
 
-	effectiveRoot, err := resolveEffectiveSpecRepoRoot(repoRoot, cfg)
+	effectiveRoot, err := resolveEffectiveSpecRepoRoot(repoRoot, cfg, env, platform)
 	if err != nil {
 		return []string{fmt.Sprintf(
 			"unable to inspect repository root for proposed packages/subsystems (%s)",

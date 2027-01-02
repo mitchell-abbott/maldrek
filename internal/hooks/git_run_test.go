@@ -1179,12 +1179,16 @@ func TestRunGitHook_PreCommitFixVerifyFailClosedSEC1(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	setupRepo := func(t *testing.T, profile string) (repo, home string, env map[string]string, cfg *config.Config, headSHA, treeHash, receiptPath string) {
+	type seededSEC1Repo struct {
+		repo     string
+		headSHA  string
+		treeHash string
+	}
+	seedBaseRepo := func(profile string) seededSEC1Repo {
 		t.Helper()
 		toml := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "`+profile+`"`, 1)
-		repo, home, env = initTestGitRepo(t, toml)
-		var err error
-		cfg, err = config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+		repo, home, env := initTestGitRepo(t, toml)
+		cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
 		if err != nil {
 			t.Fatalf("config.Load: %v", err)
 		}
@@ -1192,30 +1196,53 @@ func TestRunGitHook_PreCommitFixVerifyFailClosedSEC1(t *testing.T) {
 		writeTestFile(t, filepath.Join(repo, "app.go"), "package main\nfunc f() int { return 1 }\n", 0o644)
 		runTestGit(t, repo, "add", "app.go")
 		runTestGit(t, repo, "commit", "-m", "initial feature commit")
-		headSHA = testutil.HeadOIDPureFS(t, repo)
+		headSHA := testutil.HeadOIDPureFS(t, repo)
 
-		var zeroExit bool
-		treeHash, zeroExit, err = sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
+		treeHash, zeroExit, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
 		if err != nil || zeroExit {
 			t.Fatalf("ComputeNonExemptTreeHash = (%q, %v, %v)", treeHash, zeroExit, err)
 		}
+
+		// Stage a Round 2 edit so pre-commit evaluates fix_verify_receipt.
+		writeTestFile(t, filepath.Join(repo, "app.go"), "package main\nfunc f() int { return 2 }\n", 0o644)
+		runTestGit(t, repo, "add", "app.go")
+		return seededSEC1Repo{repo: repo, headSHA: headSHA, treeHash: treeHash}
+	}
+	seeded := map[string]seededSEC1Repo{
+		"strict":   seedBaseRepo("strict"),
+		"standard": seedBaseRepo("standard"),
+	}
+
+	setupRepo := func(t *testing.T, profile string) (repo, home string, env map[string]string, cfg *config.Config, headSHA, treeHash, receiptPath string) {
+		t.Helper()
+		base := seeded[profile]
+		subTmp := t.TempDir()
+		repo = filepath.Join(subTmp, "repo")
+		home = filepath.Join(subTmp, "home")
+		if err := os.MkdirAll(home, 0o755); err != nil {
+			t.Fatalf("mkdir home: %v", err)
+		}
+		testutil.CopyRepoDir(t, base.repo, repo)
+		env = testEnv(home)
+		var err error
+		cfg, err = config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
 		receiptPath, err = sweepreceipt.RecordPendingReceipt(
-			repo, "main", headSHA, treeHash, false,
+			repo, "main", base.headSHA, base.treeHash, false,
 			[]string{sweepreceipt.PassCodeReview, sweepreceipt.PassTriage},
 			cfg, config.ResolveOptions{HomeDir: home, Env: env},
 		)
 		if err != nil {
 			t.Fatalf("RecordPendingReceipt: %v", err)
 		}
-
-		// Stage a Round 2 edit so pre-commit evaluates fix_verify_receipt.
-		writeTestFile(t, filepath.Join(repo, "app.go"), "package main\nfunc f() int { return 2 }\n", 0o644)
-		runTestGit(t, repo, "add", "app.go")
-		return repo, home, env, cfg, headSHA, treeHash, receiptPath
+		return repo, home, env, cfg, base.headSHA, base.treeHash, receiptPath
 	}
 
 	// Negative control: benign absent Round 1 receipt continues to skip fix_verify_receipt cleanly.
 	t.Run("benign_absent_round1_receipt_skips_cleanly", func(t *testing.T) {
+		t.Parallel()
 		repo, home, env, _, _, _, receiptPath := setupRepo(t, "strict")
 		if err := os.Remove(receiptPath); err != nil {
 			t.Fatalf("remove receipt: %v", err)
@@ -1305,7 +1332,9 @@ func TestRunGitHook_PreCommitFixVerifyFailClosedSEC1(t *testing.T) {
 	}
 
 	for _, tc := range cases {
+		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			// 1. strict -> StatusFail + Blocked (and STEWARDKIT_SKIP_FIX_VERIFY=1 still honors owner skip).
 			repo, home, env, _, _, treeHash, receiptPath := setupRepo(t, "strict")
 			tc.tamper(t, receiptPath, treeHash)
@@ -1535,7 +1564,9 @@ func TestPrePushLocalDefaultBranchSweepAndFindingsParity(t *testing.T) {
 	}
 
 	for _, defBranch := range []string{"main", "origin/main"} {
+		defBranch := defBranch
 		t.Run("default_"+strings.ReplaceAll(defBranch, "/", "_"), func(t *testing.T) {
+			t.Parallel()
 			// Positive: direct-merge mode allows refs/heads/main:refs/heads/main with zero receipt/workflow.
 			repo, home, env, baseSHA, tipSHA, cfg := setupRepo(t, defBranch, "direct-merge", false)
 			res, err := RunGitHook(ctx, repo, "pre-push", nil, stdinFor(prePushUpdate{
@@ -1683,6 +1714,7 @@ func TestPrePushLocalDefaultBranchSweepAndFindingsParity(t *testing.T) {
 
 	// Case-insensitive refs/heads/MAIN matches default_branch="main" when core.ignorecase=true.
 	t.Run("core_ignorecase_matches_default", func(t *testing.T) {
+		t.Parallel()
 		repo, home, env, baseSHA, tipSHA, cfg := setupRepo(t, "main", "direct-merge", true)
 		res, err := RunGitHook(ctx, repo, "pre-push", nil, stdinFor(prePushUpdate{
 			LocalRef: "refs/heads/MAIN", LocalSHA: tipSHA, RemoteRef: "refs/heads/MAIN", RemoteSHA: baseSHA,
@@ -1694,6 +1726,7 @@ func TestPrePushLocalDefaultBranchSweepAndFindingsParity(t *testing.T) {
 
 	// Multi-ref same-SHA isolation (zero cache poisoning across shared LocalSHA).
 	t.Run("multi_ref_same_sha_isolation", func(t *testing.T) {
+		t.Parallel()
 		repo, home, env, baseSHA, tipSHA, cfg := setupRepo(t, "origin/main", "direct-merge", false)
 		runTestGit(t, repo, "branch", "feat/unswept", tipSHA)
 
@@ -1726,6 +1759,7 @@ func TestPrePushLocalDefaultBranchSweepAndFindingsParity(t *testing.T) {
 
 	// AST-10 fatal git exec error: cancelled ctx fails closed in Site 1 & Site 2.
 	t.Run("cancelled_ctx_fails_closed", func(t *testing.T) {
+		t.Parallel()
 		repo, home, env, baseSHA, tipSHA, cfg := setupRepo(t, "main", "direct-merge", false)
 		cancelCtx, cancel := context.WithCancel(ctx)
 		cancel()

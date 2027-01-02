@@ -246,6 +246,11 @@ type TailorContextOptions struct {
 	// index bytes during `check-bar --staged`) instead of reading AGENTS.md from
 	// the working tree.
 	AgentsMDOverride *string
+	// Env optionally supplies explicit environment variables for hermetic tilde/home
+	// expansion without consulting the host process environment.
+	Env map[string]string
+	// Platform optionally overrides runtime.GOOS for cross-OS tilde/home expansion.
+	Platform string
 }
 
 // TailorFingerprint captures the deterministic SHA-256 hashes governing cache freshness.
@@ -404,15 +409,19 @@ func (p RepoContextPacket) MarshalJSON() ([]byte, error) {
 // case-insensitive OSes (windows/darwin), and returns a deterministic 16-char
 // lowercase hex SHA-256 prefix identifying the repository in the external cache.
 func RepoCacheID(repoRoot string) (string, error) {
-	return repoCacheIDForOS(repoRoot, runtime.GOOS)
+	return repoCacheIDWithEnv(repoRoot, nil, runtime.GOOS)
 }
 
-func repoCacheIDForOS(repoRoot, goos string) (string, error) {
+func repoCacheIDWithEnv(repoRoot string, env map[string]string, platform string) (string, error) {
+	return repoCacheIDForOSWithEnv(repoRoot, runtime.GOOS, env, platform)
+}
+
+func repoCacheIDForOSWithEnv(repoRoot, goos string, env map[string]string, platform string) (string, error) {
 	trimmed := strings.TrimSpace(repoRoot)
 	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
 		return "", newSkillsError("repository root must be a non-empty valid path")
 	}
-	expanded, err := config.ExpandUser(trimmed)
+	expanded, err := config.ExpandUserWithEnv(trimmed, env, platform)
 	if err != nil {
 		return "", wrapSkillsError(err, "unable to expand repository root %q: %v", prescreens.RedactSecretsInText(repoRoot), err)
 	}
@@ -799,7 +808,7 @@ func InspectRepoContext(
 	if trimmedRoot == "" || strings.ContainsRune(trimmedRoot, 0) {
 		return nil, newSkillsError("repository root must be a non-empty valid path")
 	}
-	expanded, err := config.ExpandUser(trimmedRoot)
+	expanded, err := config.ExpandUserWithEnv(trimmedRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, wrapSkillsError(err, "unable to expand repository root %q: %v", prescreens.RedactSecretsInText(repoRoot), err)
 	}
@@ -818,7 +827,7 @@ func InspectRepoContext(
 		return nil, newSkillsError("repository path is not a directory: %s", resolvedRoot)
 	}
 
-	cacheID, err := RepoCacheID(resolvedRoot)
+	cacheID, err := repoCacheIDWithEnv(resolvedRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
