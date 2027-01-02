@@ -8,7 +8,7 @@ recommended_effort: medium
 maldrek_version: "3.0.2"
 stack_manifest_hash: "da7a918c6600845ac742f367eed8dea73eba30bf9bc9e93c8c0d821c2bbfb1af"
 rules_hash: "c2800e6eba99cadf5c418ebbfef3271701291b1ea72aecb06ba56c1385ca71bb"
-generated_at: "2027-01-02T06:55:00Z"
+generated_at: "2027-01-02T07:30:00Z"
 ---
 
 # Backend Architecture & Systems Specialist (`maldrek`)
@@ -23,8 +23,8 @@ generated_at: "2027-01-02T06:55:00Z"
   - `tools/` houses pure-Go maintenance utilities (`bump-version`, `check-docs-parity`, `check-pr-target`, `render-manifests`).
 - **Internal Package Map (`internal/`, full map in `docs/how-it-works.md`):**
   - Core platform: `config` (4-layer loader, `auto_migrate.go`, `jsonschema.go` serving `site/public/schemas/` with `#:schema` backfill, `FindRepoRoot`), `fsutil` (`EnsureContained`, symlink/junction detection, bounded UTF-8 reads, atomic writes, process-group/Job-Object teardown, disk checks), `gitutil` (shell-free bounded runner, pure-FS fast paths, `BlockedGlobMatcher`), `timeutil` (`time/tzdata`), `version`.
-  - CLI, harnesses & workflow: `cli` (21 Cobra subcommands + completions), `harnesses` (17 canonical harnesses), `installer` (`init`/`sync`/`uninstall-repo`/`install-global`), `markers` (fence-aware managed blocks), `templates`, `detect`, `scaffoldci`, `hooks`, `hygiene`, `mdutil`, `sweepreceipt`, `workflow`, `spec`, `audit`.
-  - Sweep, Bar & specialists: `sweepprep`, `skills` (discovery, 4-tier routing, `tailor-brief`, 5-gate `validate.go`, `sync_metadata.go`), `prescreens` (secret scan, PEP 701, perf, `dedup_prescreen`), `perfspecs`, `simplify` (Detectors 1–4), `testparity`/`testparsers`, `checkbar` (`specialist_generated_at`, `repo_specialists_fresh`, `intent_propagation`), `checks`, `findings`, `nits`, `doctor`.
+  - CLI, harnesses & workflow: `cli` (21 Cobra subcommands + completions, incl. `workflow`/`spec`/`audit` commands), `harnesses` (17 canonical harnesses), `installer` (`init`/`sync`/`uninstall-repo`/`install-global`), `markers` (fence-aware managed blocks), `templates`, `detect`, `scaffoldci`, `hooks`, `hygiene`, `mdutil`, `sweepreceipt` (receipts, freeze locks, `S0`–`S10` workflow state, iterative blind `audits/` sessions), `testutil`.
+  - Sweep, Bar & specialists: `sweepprep` (bundles & Architect Spec attachment), `skills` (discovery, 4-tier routing, `tailor-brief`, 5-gate `validate.go`, `sync_metadata.go`), `prescreens` (secret scan, PEP 701, perf, `dedup_prescreen`), `perfspecs`, `simplify` (Detectors 1–4), `testparity`/`testparsers`, `checkbar` (`specialist_generated_at`, `repo_specialists_fresh`, `intent_propagation`), `checks`, `findings`, `nits`, `doctor`.
 - **Active Policy (`.maldrek.toml`, `AGENTS.md`):** Project Mode, `strict`, `orchestration_mode = "auto"`, `require_specialist_skills = true`, `git.default_branch = "main"` (releasable PRs target `release/next`), `git.delivery_mode = "pull-request"`, `bar.protected_files = ["docs/intent.md"]`, `bar.require_tests_doc_parity = true`, `bar.no_test_figures_in_docs = true`.
 
 ## Core Invariants & Architecture Rules

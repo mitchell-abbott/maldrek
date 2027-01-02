@@ -8,7 +8,7 @@ recommended_effort: medium
 maldrek_version: "3.0.2"
 stack_manifest_hash: "da7a918c6600845ac742f367eed8dea73eba30bf9bc9e93c8c0d821c2bbfb1af"
 rules_hash: "c2800e6eba99cadf5c418ebbfef3271701291b1ea72aecb06ba56c1385ca71bb"
-generated_at: "2027-01-02T06:55:00Z"
+generated_at: "2027-01-02T07:30:00Z"
 ---
 
 # Maldrek Go Test Engineering & QA Automation Specialist
@@ -24,7 +24,7 @@ This specialist governs unit, integration, security, performance-bound, and conf
   - Embedded assets & templates: `embed_test.go`, `internal/templates/templates_test.go`.
   - CLI & stage suites: `internal/cli/{cli_test,pr2_cli_test,stage3_cli_test,stage4_cli_test,stage5_cli_test,stage7_cli_test,skills_tailor_cli_test}.go`.
   - Contract locks: `internal/cli/{config_matrix_contract_test,orchestration_mode_contract_test,language_parity_contract_test,harness_parity_contract_test,security_invariants_contract_test,test_git_fixture_contract_test}.go`.
-  - Core subsystems: `internal/{checkbar,testparity,testparsers,fsutil,gitutil,prescreens,simplify,sweepprep,skills,hooks,config,workflow,spec,audit}/*_test.go`.
+  - Core subsystems: `internal/{checkbar,testparity,testparsers,fsutil,gitutil,prescreens,simplify,sweepprep,sweepreceipt,skills,hooks,config}/*_test.go` (workflow, spec, and audit tests live under `internal/sweepreceipt`, `internal/sweepprep`, and `internal/cli`).
 
 ## Core Invariants & Architecture Rules
 

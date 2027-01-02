@@ -9,7 +9,7 @@ Maldrek's CLI and config refer to each AI coding tool as a **harness**. Run `mal
 - **Native hooks** — Lifecycle hook files Maldrek can install automatically so your rules run before edits, commands, or pushes.
 - **Startup context** — Session-start hooks that automatically load active branch reminders when a new chat begins.
 - **Compaction recovery** — How Maldrek preserves your branch goal and task summary when a long chat gets shortened (see [Hooks & Session Recovery](../../guides/hooks-and-session-recovery/)):
-  - *Auto-saves before chat compacts* — Saves and re-injects your task summary automatically before the chat compacts.
+  - *Auto-saves before chat compacts* — Captures your task summary right before chat history is shortened and includes it in the compacted context so your branch progress carries over.
   - *Auto-recovers before next tool call* — Checks before tool calls whether compaction happened and restores your saved summary.
   - *Saves delegated subagent tasks only* — Keeps delegated subagent tasks saved outside your repo across compaction.
   - *Re-reads state via rule file only* — Relies on standing instructions in your repo rule file to re-read saved state.
