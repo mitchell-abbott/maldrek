@@ -941,7 +941,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 ### internal/skills/tailor_test.go
 
 - `TestRepoCacheIDDeterminismAndCrossOSNormalization`: Verifies deterministic repository cache ID hashing, cross-OS separator and case folding, and rejection of invalid paths or symlink loops.
-- `TestInspectRepoContextManifestsFingerprintsAndRender`: Verifies multi-ecosystem manifest inspection, deterministic stack and rules SHA-256 fingerprinting, empty-repo defaults, compact context rendering, and per-task overlay rendering.
+- `TestInspectRepoContextManifestsFingerprintsAndRender`: Verifies multi-ecosystem manifest inspection, deterministic structural stack and rules SHA-256 fingerprinting (comment-only invariance and structural dependency-addition invalidation), empty-repo defaults, compact context rendering, and per-task overlay rendering.
 - `TestInspectRepoContextContainmentSizeCapAndSecretRedaction`: Verifies `os.Root` symlink containment, manifest read-size capping, and secret redaction across extracted context packets, overlays, and warnings.
 - `TestValidateDomainSlugBoundariesAndWindowsReserved`: Verifies strict lowercase domain slug validation and rejection of traversal patterns, invalid characters, oversized slugs, and reserved Windows device names.
 - `TestResolveTailorCacheRootAndRepoSpecialistsDir`: Verifies cache-root precedence with relative environment fallback, Project Mode `repo_dir` containment, and Global and Excluded Mode fail-closed behavior.
@@ -960,6 +960,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestTailorCacheCleanDryRunFreedBytesAndResolveBase`: Verifies `ResolveTailorCacheBase` honors cache overrides, `PruneTailoredCache` reports `RemovedDomains`, `KeptDomains`, `RemovedPaths`, and `FreedBytes` consistently between dry-run and real deletion, and `ClearTailoredCache` dry-run reports freed bytes without removing files.
 - `TestPruneTailoredCacheMissingSkillAndExactByteTally`: Verifies `PruneTailoredCache` skips non-empty directories missing `SKILL.md`, removes empty directories missing `SKILL.md`, preserves extra sibling files inside stale domains, tallies freed bytes from removed `SKILL.md` content, and keeps dry-run and live results identical.
 - `TestStripManagedBlockFailClosedLegacyMarkers`: Verifies `stripManagedBlockFailClosed` strips well-formed legacy managed blocks while preserving surrounding rules and returns input unchanged when markers are malformed or unclosed.
+- `TestStructuralStackManifestHashInvariants`: Verifies canonical structural stack manifest hashing preserves identical fingerprints across routine version bumps, comments, reordering, and line-ending changes, invalidates on structural dependency, script, runtime, and manifest changes, tracks uncapped dependencies and scripts beyond display caps, normalizes Gradle coordinates and Docker image references for hashing, falls back to normalized raw bytes on malformed or unrecognized manifests, and resists framing collisions.
 
 ### internal/skills/tailor_unix_test.go
 

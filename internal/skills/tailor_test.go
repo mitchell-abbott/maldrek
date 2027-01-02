@@ -527,11 +527,27 @@ func TestInspectRepoContextManifestsFingerprintsAndRender(t *testing.T) {
 			t.Errorf("RulesHash differed between LF (%s) and standalone CR (%s)", lfPkt.Fingerprint.RulesHash, crPkt.Fingerprint.RulesHash)
 		}
 
-		// Actual content edits must still change the corresponding hash.
+		// Comment-only manifest edits leave structural StackManifestHash unchanged,
+		// while docs/intent.md edits still invalidate RulesHash.
 		if err := os.WriteFile(filepath.Join(crlfRepo, "go.mod"), []byte(strings.ReplaceAll(goModLF+"// edited\n", "\n", "\r\n")), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(crlfRepo, "docs", "intent.md"), []byte(strings.ReplaceAll(intentLF+"Updated.\n", "\n", "\r\n")), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		commentPkt, err := InspectRepoContext(context.Background(), crlfRepo, testCfg, opts)
+		if err != nil {
+			t.Fatalf("InspectRepoContext(comment CRLF) failed: %v", err)
+		}
+		if commentPkt.Fingerprint.StackManifestHash != lfPkt.Fingerprint.StackManifestHash {
+			t.Error("expected StackManifestHash to stay identical after comment-only go.mod edit")
+		}
+		if commentPkt.Fingerprint.RulesHash == lfPkt.Fingerprint.RulesHash {
+			t.Error("expected RulesHash to change after docs/intent.md content edit")
+		}
+
+		// Adding a direct dependency must invalidate StackManifestHash.
+		if err := os.WriteFile(filepath.Join(crlfRepo, "go.mod"), []byte(strings.ReplaceAll(goModLF+"require github.com/pelletier/go-toml/v2 v2.2.3\n", "\n", "\r\n")), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		editedPkt, err := InspectRepoContext(context.Background(), crlfRepo, testCfg, opts)
@@ -539,10 +555,7 @@ func TestInspectRepoContextManifestsFingerprintsAndRender(t *testing.T) {
 			t.Fatalf("InspectRepoContext(edited CRLF) failed: %v", err)
 		}
 		if editedPkt.Fingerprint.StackManifestHash == lfPkt.Fingerprint.StackManifestHash {
-			t.Error("expected StackManifestHash to change after go.mod content edit")
-		}
-		if editedPkt.Fingerprint.RulesHash == lfPkt.Fingerprint.RulesHash {
-			t.Error("expected RulesHash to change after docs/intent.md content edit")
+			t.Error("expected StackManifestHash to change after adding direct dependency in go.mod")
 		}
 	})
 }
@@ -3150,4 +3163,287 @@ func TestStripManagedBlockFailClosedLegacyMarkers(t *testing.T) {
 	if gotDM := stripManagedBlockFailClosed(dualMalformedLegacy, "AGENTS.md"); gotDM != dualMalformedLegacy {
 		t.Errorf("expected fail-closed return on valid canonical + malformed legacy markers, got:\n%s", gotDM)
 	}
+}
+
+func TestStructuralStackManifestHashInvariants(t *testing.T) {
+	t.Parallel()
+
+	hashFiles := func(t *testing.T, files map[string]string) (*RepoContextPacket, string) {
+		t.Helper()
+		dir := t.TempDir()
+		for rel, body := range files {
+			full := filepath.Join(dir, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pkt, err := InspectRepoContext(context.Background(), dir, makeGlobalConfig(30), TailorContextOptions{
+			MaldrekVersion: "3.0.2",
+		})
+		if err != nil {
+			t.Fatalf("InspectRepoContext failed: %v", err)
+		}
+		return pkt, pkt.Fingerprint.StackManifestHash
+	}
+
+	t.Run("normalization_helpers", func(t *testing.T) {
+		gradleCases := map[string]string{
+			"org.slf4j:slf4j-api:2.0.16":           "org.slf4j:slf4j-api",
+			"org.slf4j:slf4j-api:2.0.17:tests@jar": "org.slf4j:slf4j-api",
+			"org.slf4j:slf4j-api@aar":              "org.slf4j:slf4j-api",
+			"org.slf4j:slf4j-api":                  "org.slf4j:slf4j-api",
+			":core":                                ":core",
+			"single-token":                         "single-token",
+		}
+		for in, want := range gradleCases {
+			if got := normalizeGradleDepForHash(in); got != want {
+				t.Errorf("normalizeGradleDepForHash(%q) = %q, want %q", in, got, want)
+			}
+		}
+
+		dockerCases := map[string]string{
+			"golang:1.26.1-alpine":                 "golang",
+			"golang:1.26.2-alpine@sha256:deadbeef": "golang",
+			"golang@sha256:deadbeef":               "golang",
+			"ghcr.io/org/app:v1.2.3":               "ghcr.io/org/app",
+			"localhost:5000/org/app:1.2.3":         "localhost:5000/org/app",
+			"localhost:5000/org/app":               "localhost:5000/org/app",
+			"scratch":                              "scratch",
+		}
+		for in, want := range dockerCases {
+			if got := normalizeDockerImageForHash(in); got != want {
+				t.Errorf("normalizeDockerImageForHash(%q) = %q, want %q", in, got, want)
+			}
+		}
+	})
+
+	t.Run("routine_version_bumps_comments_and_reordering_invariant", func(t *testing.T) {
+		base := map[string]string{
+			"go.mod": strings.Join([]string{
+				"module example.com/app",
+				"",
+				"go 1.26.0",
+				"",
+				"require (",
+				"\tgithub.com/spf13/cobra v1.9.1",
+				"\tgithub.com/pelletier/go-toml/v2 v2.2.3",
+				"\tgithub.com/indirect/pkg v0.1.0 // indirect",
+				")",
+				"",
+			}, "\n"),
+			"package.json":        `{"name":"web","engines":{"node":">=20"},"dependencies":{"react":"^19.0.0","zod":"^3.23.0"},"devDependencies":{"typescript":"^5.8.0"},"scripts":{"build":"vite build","test":"vitest run"}}`,
+			"pyproject.toml":      "[project]\nname = \"svc\"\nrequires-python = \">=3.12\"\ndependencies = [\"fastapi>=0.115.0\", \"httpx>=0.27.0\"]\n",
+			"requirements.txt":    "pytest>=8.0.0\nrequests==2.32.1\n",
+			"Cargo.toml":          "[package]\nname = \"core\"\nedition = \"2024\"\nrust-version = \"1.85\"\n[dependencies]\ntokio = \"1.40.0\"\nserde = \"1.0.210\"\n",
+			"build.gradle":        "dependencies {\n  implementation 'org.slf4j:slf4j-api:2.0.16'\n  implementation project(':core')\n}\n",
+			"build.gradle.kts":    "dependencies {\n  implementation(\"com.google.guava:guava:33.3.0-jre:tests@jar\")\n}\n",
+			"Dockerfile":          "FROM golang:1.26.0-alpine AS build\nFROM localhost:5000/org/app:1.0.0 AS runtime\n",
+			".terraform.lock.hcl": "provider \"registry.terraform.io/hashicorp/aws\" {\n  version = \"5.70.0\"\n  hashes = [\"zh:abc\"]\n}\n",
+		}
+		bumped := map[string]string{
+			"go.mod": strings.Join([]string{
+				"// routine dependabot bump",
+				"module example.com/app",
+				"",
+				"go 1.26.0",
+				"",
+				"require (",
+				"\tgithub.com/pelletier/go-toml/v2 v2.2.4",
+				"\tgithub.com/indirect/pkg v0.9.9 // indirect",
+				"\tgithub.com/indirect/new v1.0.0 // indirect",
+				"\tgithub.com/spf13/cobra v1.10.2",
+				")",
+				"",
+			}, "\r\n"),
+			"package.json":        "{\n  \"name\": \"web\",\n  \"engines\": { \"node\": \">=20\" },\n  \"dependencies\": { \"zod\": \"^3.24.2\", \"react\": \"^19.1.0\" },\n  \"devDependencies\": { \"typescript\": \"^5.9.0\" },\n  \"scripts\": { \"test\": \"vitest run --coverage\", \"build\": \"vite build --mode prod\" }\n}",
+			"pyproject.toml":      "# comment\n[project]\nname = \"svc\"\nrequires-python = \">=3.12\"\ndependencies = [\"httpx>=0.28.1\", \"fastapi>=0.116.2\"]\n",
+			"requirements.txt":    "# comment\nrequests==2.32.5\npytest>=8.3.4\n",
+			"Cargo.toml":          "[package]\nname = \"core\"\nedition = \"2024\"\nrust-version = \"1.85\"\n[dependencies]\nserde = \"1.0.219\"\ntokio = \"1.44.1\"\n",
+			"build.gradle":        "dependencies {\n  implementation 'org.slf4j:slf4j-api:2.0.17:classifier@jar'\n  implementation project(':core')\n}\n",
+			"build.gradle.kts":    "dependencies {\n  implementation(\"com.google.guava:guava:33.4.0-jre\")\n}\n",
+			"Dockerfile":          "FROM golang:1.26.1-alpine@sha256:deadbeef AS build\nFROM golang:1.26.2-alpine AS extra\nFROM localhost:5000/org/app:2.3.4@sha256:cafebabe AS runtime\n",
+			".terraform.lock.hcl": "provider \"registry.terraform.io/hashicorp/aws\" {\n  version = \"5.82.0\"\n  hashes = [\"zh:xyz\"]\n}\n",
+		}
+
+		basePkt, baseHash := hashFiles(t, base)
+		bumpedPkt, bumpedHash := hashFiles(t, bumped)
+		if baseHash != bumpedHash {
+			t.Fatalf("expected identical StackManifestHash after routine version/comment/whitespace/reorder bumps:\nbase:   %s\nbumped: %s", baseHash, bumpedHash)
+		}
+		// Verify display strings remain un-normalized (Gradle version & Docker tag preserved in KeyDeps).
+		for _, m := range basePkt.Manifests {
+			switch m.Path {
+			case "build.gradle":
+				if !slices.Contains(m.KeyDeps, "org.slf4j:slf4j-api:2.0.16") {
+					t.Errorf("expected Gradle display KeyDeps to keep version, got %v", m.KeyDeps)
+				}
+			case "Dockerfile":
+				if !slices.Contains(m.KeyDeps, "golang:1.26.0-alpine") {
+					t.Errorf("expected Docker display KeyDeps to keep tag, got %v", m.KeyDeps)
+				}
+			}
+		}
+		_ = bumpedPkt
+	})
+
+	t.Run("structural_changes_and_uncapped_hash_beyond_display_limits", func(t *testing.T) {
+		var depLines []string
+		for i := 1; i <= maxExtractedDeps+1; i++ {
+			depLines = append(depLines, fmt.Sprintf("\texample.com/mod-%02d v1.0.0", i))
+		}
+		goMod25 := "module example.com/big\n\ngo 1.26.0\n\nrequire (\n" + strings.Join(depLines, "\n") + "\n)\n"
+		goMod26 := "module example.com/big\n\ngo 1.26.0\n\nrequire (\n" + strings.Join(depLines, "\n") + "\n\texample.com/mod-26 v1.0.0\n)\n"
+
+		pkt25, hash25 := hashFiles(t, map[string]string{"go.mod": goMod25})
+		pkt26, hash26 := hashFiles(t, map[string]string{"go.mod": goMod26})
+		if hash25 == hash26 {
+			t.Fatal("expected adding 26th direct dep (> maxExtractedDeps) to invalidate StackManifestHash")
+		}
+		if len(pkt25.Manifests) != 1 || len(pkt25.Manifests[0].KeyDeps) != maxExtractedDeps {
+			t.Fatalf("expected display KeyDeps capped at %d, got %d", maxExtractedDeps, len(pkt25.Manifests[0].KeyDeps))
+		}
+		if len(pkt26.Manifests) != 1 || len(pkt26.Manifests[0].KeyDeps) != maxExtractedDeps {
+			t.Fatalf("expected display KeyDeps capped at %d, got %d", maxExtractedDeps, len(pkt26.Manifests[0].KeyDeps))
+		}
+
+		// Scripts beyond maxExtractedScripts (12) stay capped in display summary but invalidate hash.
+		var targets []string
+		for i := 1; i <= maxExtractedScripts+1; i++ {
+			targets = append(targets, fmt.Sprintf("target-%02d:\n\t@true", i))
+		}
+		mk13 := strings.Join(targets, "\n") + "\n"
+		mk14 := mk13 + "target-14:\n\t@true\n"
+		mkPkt13, mkHash13 := hashFiles(t, map[string]string{"Makefile": mk13})
+		mkPkt14, mkHash14 := hashFiles(t, map[string]string{"Makefile": mk14})
+		if mkHash13 == mkHash14 {
+			t.Fatal("expected adding 14th Makefile target (> maxExtractedScripts) to invalidate StackManifestHash")
+		}
+		if len(mkPkt13.Manifests[0].Scripts) != maxExtractedScripts || len(mkPkt14.Manifests[0].Scripts) != maxExtractedScripts {
+			t.Fatalf("expected display Scripts capped at %d", maxExtractedScripts)
+		}
+
+		// Go major module path upgrade (/v4 -> /v5) invalidates hash.
+		_, v4Hash := hashFiles(t, map[string]string{"go.mod": "module example.com/app\n\ngo 1.26.0\n\nrequire github.com/foo/bar/v4 v4.1.0\n"})
+		_, v5Hash := hashFiles(t, map[string]string{"go.mod": "module example.com/app\n\ngo 1.26.0\n\nrequire github.com/foo/bar/v5 v5.0.0\n"})
+		if v4Hash == v5Hash {
+			t.Fatal("expected Go major module path upgrade (/v4 -> /v5) to invalidate StackManifestHash")
+		}
+
+		// Runtime version change invalidates hash.
+		_, rtOld := hashFiles(t, map[string]string{"go.mod": "module example.com/app\n\ngo 1.26.0\n"})
+		_, rtNew := hashFiles(t, map[string]string{"go.mod": "module example.com/app\n\ngo 1.27.0\n"})
+		if rtOld == rtNew {
+			t.Fatal("expected Go runtime version change to invalidate StackManifestHash")
+		}
+		_, nodeOld := hashFiles(t, map[string]string{"package.json": `{"engines":{"node":">=20"}}`})
+		_, nodeNew := hashFiles(t, map[string]string{"package.json": `{"engines":{"node":">=22"}}`})
+		if nodeOld == nodeNew {
+			t.Fatal("expected engines.node change to invalidate StackManifestHash")
+		}
+
+		// Adding/removing a manifest invalidates hash.
+		_, oneMan := hashFiles(t, map[string]string{"go.mod": "module example.com/app\n\ngo 1.26.0\n"})
+		_, twoMan := hashFiles(t, map[string]string{"go.mod": "module example.com/app\n\ngo 1.26.0\n", "Makefile": "test:\n\tgo test ./...\n"})
+		if oneMan == twoMan {
+			t.Fatal("expected adding a manifest file to invalidate StackManifestHash")
+		}
+
+		// Switching Docker base image repo invalidates hash.
+		_, imgGo := hashFiles(t, map[string]string{"Dockerfile": "FROM golang:1.26.0-alpine\n"})
+		_, imgAlpine := hashFiles(t, map[string]string{"Dockerfile": "FROM alpine:3.21\n"})
+		if imgGo == imgAlpine {
+			t.Fatal("expected switching Docker base image repository to invalidate StackManifestHash")
+		}
+	})
+
+	t.Run("malformed_structured_manifests_use_raw_fallback", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			file    string
+			valid   string
+			brokenA string
+			brokenB string
+		}{
+			{"package_json", "package.json", `{"name":"a"}`, `{broken`, `{broken-2`},
+			{"pyproject_toml", "pyproject.toml", "[project]\nname = \"a\"\n", "[project\nname = ", "[project\nname = 2"},
+			{"cargo_toml", "Cargo.toml", "[package]\nname = \"a\"\n", "[package\nbroken", "[package\nbroken-2"},
+			{"composer_json", "composer.json", `{"require":{"php":"^8.3"}}`, `{bad`, `{bad2`},
+			{"gleam_toml", "gleam.toml", "name = \"a\"\n", "name = [", "name = [[["},
+			{"renv_lock", "renv.lock", `{"R":{"Version":"4.4.0"}}`, `{bad`, `{bad2`},
+			{"uproject", "Game.uproject", `{"EngineAssociation":"5.5"}`, `{bad`, `{bad2`},
+			{"pubspec_yaml", "pubspec.yaml", "name: app\n", ":\n  - [\nbad", ":\n  - [\nbad2"},
+			{"chart_yaml_non_mapping", "Chart.yaml", "apiVersion: v2\nname: demo\n", "- list\n- root\n", "- list\n- root2\n"},
+			{"docker_compose_yaml", "docker-compose.yml", "services:\n  web:\n    image: nginx\n", "services: [unclosed", "services: [unclosed2"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, hValid := hashFiles(t, map[string]string{tc.file: tc.valid})
+				_, hBrokenA := hashFiles(t, map[string]string{tc.file: tc.brokenA})
+				_, hBrokenB := hashFiles(t, map[string]string{tc.file: tc.brokenB})
+				if hValid == hBrokenA {
+					t.Errorf("%s: expected broken manifest to invalidate hash", tc.file)
+				}
+				if hBrokenA == hBrokenB {
+					t.Errorf("%s: expected edits to broken manifest to change raw fallback hash", tc.file)
+				}
+				_, hFixed := hashFiles(t, map[string]string{tc.file: tc.valid})
+				if hFixed != hValid {
+					t.Errorf("%s: expected fixing manifest to restore structured hash", tc.file)
+				}
+			})
+		}
+	})
+
+	t.Run("unknown_manifest_raw_fallback_and_framing_collision_resistance", func(t *testing.T) {
+		eA := []structuralManifestEntry{{
+			relPath:    "custom.manifest",
+			rawContent: "alpha\r\n",
+			extracted:  extractManifestWithDetails("custom.manifest", "alpha\r\n"),
+		}}
+		eALF := []structuralManifestEntry{{
+			relPath:    "custom.manifest",
+			rawContent: "alpha\n",
+			extracted:  extractManifestWithDetails("custom.manifest", "alpha\n"),
+		}}
+		eB := []structuralManifestEntry{{
+			relPath:    "custom.manifest",
+			rawContent: "beta\n",
+			extracted:  extractManifestWithDetails("custom.manifest", "beta\n"),
+		}}
+		hA := computeStructuralStackManifestHash(eA)
+		hALF := computeStructuralStackManifestHash(eALF)
+		hB := computeStructuralStackManifestHash(eB)
+		if hA != hALF {
+			t.Fatal("expected raw fallback hash to normalize CRLF and LF identically")
+		}
+		if hA == hB {
+			t.Fatal("expected unknown manifest content change to invalidate hash")
+		}
+
+		// Framing collision test: injected "\nstruct\x00..." in raw content must never collide
+		// with separate structured manifest entries.
+		injectedRaw := []structuralManifestEntry{{
+			relPath:    "a.unknown",
+			rawContent: "x\nstruct\x006:go.mod\x00Go\x00Go\x00go 1.26.0\x00\x00",
+			extracted:  extractedManifest{Summary: ManifestSummary{Path: "a.unknown", Ecosystem: "unknown"}},
+		}}
+		separateEntries := []structuralManifestEntry{
+			{
+				relPath:    "a.unknown",
+				rawContent: "x",
+				extracted:  extractedManifest{Summary: ManifestSummary{Path: "a.unknown", Ecosystem: "unknown"}},
+			},
+			{
+				relPath:    "go.mod",
+				rawContent: "module example.com/app\n\ngo 1.26.0\n",
+				extracted:  extractManifestWithDetails("go.mod", "module example.com/app\n\ngo 1.26.0\n"),
+			},
+		}
+		if computeStructuralStackManifestHash(injectedRaw) == computeStructuralStackManifestHash(separateEntries) {
+			t.Fatal("length-prefixed framing failed: injected raw record collided with separate entries")
+		}
+	})
 }

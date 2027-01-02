@@ -40,7 +40,7 @@ Whenever a task is delegated to a subagent, Maldrek resolves the best specialist
     storage = "repo"
     ```
 
-    When you edit a specialist skill's instructions, update its `generated_at` timestamp too. After upgrading Maldrek or editing repo rules, refresh metadata fields automatically without rewriting the instructions:
+    When you edit a specialist skill's instructions, update its `generated_at` timestamp too. Manifest checksums track structural stack changes—such as runtime versions, added or removed dependencies, scripts, or manifest files—so routine patch or minor dependency bumps do not invalidate your specialist skills. After upgrading Maldrek, changing your stack structure, or editing repo rules, refresh metadata fields automatically without rewriting the instructions:
 
     ```bash title="Refresh version and checksum metadata on saved specialist skills"
     maldrek skills sync-metadata
