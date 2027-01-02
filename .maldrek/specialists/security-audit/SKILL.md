@@ -6,7 +6,7 @@ domain: security-audit
 recommended_model_tier: frontier
 recommended_effort: high
 maldrek_version: "3.0.2"
-stack_manifest_hash: "e6f0b100e6c94445ecd0ba8acdffee0959b9c773f057863da282373c2bcd4474"
+stack_manifest_hash: "b48c716fb886007e5c71e661b3fd9b763b6d1f1ef8db45feb18913fa942b9eaf"
 rules_hash: "c2800e6eba99cadf5c418ebbfef3271701291b1ea72aecb06ba56c1385ca71bb"
 generated_at: "2027-01-01T06:05:00Z"
 ---
