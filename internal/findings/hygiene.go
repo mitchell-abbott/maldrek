@@ -132,7 +132,7 @@ func CheckFindingsHygiene(ctx context.Context, repoRoot string, opts HygieneOpti
 		return nil, err
 	}
 
-	root, err := nits.ResolveExistingRepoRoot(repoRoot)
+	root, err := nits.ResolveExistingRepoRootWithEnv(repoRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}

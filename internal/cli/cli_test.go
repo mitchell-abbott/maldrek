@@ -2372,34 +2372,43 @@ func TestAppEnvInjectionHermeticIsolation(t *testing.T) {
 	}
 
 	// install-global --no-hooks dedup honors config.LookupEnvHome(App.Env) without --home.
-	kit := omcMakeKit(t, t.TempDir())
 	dedupHome := filepath.Join(t.TempDir(), "dedup-env-sentinel")
 	dedupEnv := isolatedCLIEnv(t, dedupHome)
-	pluginHooksPath := filepath.Join(dedupHome, ".gemini", "config", "plugins", "maldrek", "hooks.json")
-	if err := os.MkdirAll(filepath.Dir(pluginHooksPath), 0o700); err != nil {
+	dupHooks := `{"maldrek-guard":{"PreToolUse":[{"matcher":"run_command","hooks":[{"command":"maldrek hooks guard"}]}]}}`
+	dedupHooksPath := filepath.Join(dedupHome, ".gemini", "config", "hooks.json")
+	if err := os.MkdirAll(filepath.Dir(dedupHooksPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(pluginHooksPath, []byte(`{"hooks":{"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":"maldrek hooks guard"}]}]}}`), 0o600); err != nil {
+	if err := os.WriteFile(dedupHooksPath, []byte(dupHooks), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ambHooksPath := filepath.Join(ambientHome, ".gemini", "config", "plugins", "maldrek", "hooks.json")
+	ambHooksPath := filepath.Join(ambientHome, ".gemini", "config", "hooks.json")
 	if err := os.MkdirAll(filepath.Dir(ambHooksPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	ambHooksBefore := `{"hooks":{"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":"maldrek hooks guard"}]}]}}`
-	if err := os.WriteFile(ambHooksPath, []byte(ambHooksBefore), 0o600); err != nil {
+	if err := os.WriteFile(ambHooksPath, []byte(dupHooks), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut = runCLIWithEnv(t, nil, dedupEnv, "install-global", "--no-hooks", "--kit-root", kit, "--json")
+	code, out, errOut = runCLIWithEnv(t, nil, dedupEnv, "install-global", "--harnesses", "antigravity", "--mode", "copy", "--no-hooks", "--json")
 	if code != 0 {
 		t.Fatalf("install-global --no-hooks with dedupEnv exit=%d out=%s err=%s", code, out, errOut)
+	}
+	if !strings.Contains(out, `"hooks:deduplicated"`) {
+		t.Fatalf("expected hooks:deduplicated action from install-global --no-hooks, got:\n%s", out)
+	}
+	dedupHooksAfter, err := os.ReadFile(dedupHooksPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(dedupHooksAfter), "maldrek-guard") {
+		t.Fatalf("expected duplicate maldrek-guard removed from dedupHome hooks.json, got:\n%s", string(dedupHooksAfter))
 	}
 	ambHooksAfter, err := os.ReadFile(ambHooksPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(ambHooksAfter) != ambHooksBefore {
-		t.Fatalf("install-global --no-hooks leaked outside dedupEnv into ambientHome hooks.json")
+	if string(ambHooksAfter) != dupHooks {
+		t.Fatalf("install-global --no-hooks leaked outside dedupEnv into ambientHome hooks.json:\ngot:  %q\nwant: %q", string(ambHooksAfter), dupHooks)
 	}
 
 	// Tilde --kit-root expands against injected App.Env.
@@ -2415,6 +2424,7 @@ func TestAppEnvInjectionHermeticIsolation(t *testing.T) {
 	tildeRepoHome := filepath.Join(t.TempDir(), "tilde-legacy-env-sentinel")
 	tildeRepoEnv := isolatedCLIEnv(t, tildeRepoHome)
 	tildeRepo := filepath.Join(tildeRepoHome, "proj")
+	initGitFixture(t, tildeRepo, "main")
 	if _, err := installer.InitRepo(context.Background(), tildeRepo, installer.InitOptions{
 		Profile:               omcStrPtr("light"),
 		Harnesses:             []string{"claude"},
@@ -2423,12 +2433,65 @@ func TestAppEnvInjectionHermeticIsolation(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("InitRepo(tildeRepo): %v", err)
 	}
-	code, out, errOut = runCLIWithEnv(t, nil, tildeRepoEnv, "config", "~/proj", "--json")
+	legacyHook := "#!/bin/sh\n# stewardkit-managed-hook: pre-commit\nexec stewardkit hooks run pre-commit \"$@\"\n"
+	tildePreCommit := filepath.Join(tildeRepo, ".git", "hooks", "pre-commit")
+	if err := os.MkdirAll(filepath.Dir(tildePreCommit), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tildePreCommit, []byte(legacyHook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ambLegacyRepo := filepath.Join(ambientHome, "proj")
+	ambPreCommit := filepath.Join(ambLegacyRepo, ".git", "hooks", "pre-commit")
+	if err := os.MkdirAll(filepath.Dir(ambPreCommit), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ambPreCommit, []byte(legacyHook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, errOut = runCLIWithProgramEnv(t, "stewardkit", tildeRepoEnv, "config", "~/proj", "--json")
 	if code != 0 {
 		t.Fatalf("config ~/proj exit=%d out=%s err=%s", code, out, errOut)
 	}
 	if !strings.Contains(out, `"mode": "project"`) {
 		t.Fatalf("expected ~/proj to resolve under tildeRepoEnv as project mode, got:\n%s", out)
+	}
+	healedHook, err := os.ReadFile(tildePreCommit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(healedHook), hooks.ManagedHookMarker) || strings.Contains(string(healedHook), hooks.LegacyManagedHookMarker) {
+		t.Fatalf("expected legacy hook upgraded to %q under tildeRepoEnv, got:\n%s", hooks.ManagedHookMarker, string(healedHook))
+	}
+	ambHookAfter, err := os.ReadFile(ambPreCommit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(ambHookAfter) != legacyHook {
+		t.Fatalf("legacy heal leaked outside tildeRepoEnv into ambientHome hook:\ngot:  %q\nwant: %q", string(ambHookAfter), legacyHook)
+	}
+
+	// hooks guard ~/proj, hooks check-compaction ~/proj, and skills validate --all-repo --repo ~/proj honor App.Env.
+	var guardOut, guardErr bytes.Buffer
+	guardApp := cli.NewApp(&guardOut, &guardErr)
+	guardApp.Env = tildeRepoEnv
+	guardApp.Stdin = strings.NewReader(`{"tool_name":"Read","tool_input":{"file_path":"README.md"}}`)
+	if gCode := guardApp.Execute([]string{"hooks", "guard", "~/proj", "--event", "PreToolUse", "--json"}); gCode != 0 {
+		t.Fatalf("hooks guard ~/proj exit=%d out=%s err=%s", gCode, guardOut.String(), guardErr.String())
+	}
+
+	var ccOut, ccErr bytes.Buffer
+	ccApp := cli.NewApp(&ccOut, &ccErr)
+	ccApp.Env = tildeRepoEnv
+	ccApp.Stdin = strings.NewReader(`{}`)
+	if cCode := ccApp.Execute([]string{"hooks", "check-compaction", "~/proj", "--json"}); cCode != 0 {
+		t.Fatalf("hooks check-compaction ~/proj exit=%d out=%s err=%s", cCode, ccOut.String(), ccErr.String())
+	}
+
+	code, out, errOut = runCLIWithEnv(t, nil, tildeRepoEnv, "skills", "validate", "--all-repo", "--repo", "~/proj", "--json")
+	if code != 0 {
+		t.Fatalf("skills validate --all-repo --repo ~/proj exit=%d out=%s err=%s", code, out, errOut)
 	}
 }
 

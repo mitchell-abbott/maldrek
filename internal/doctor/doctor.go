@@ -213,6 +213,20 @@ func CheckDiskSpaceWithOptions(
 	minFreeGBOverride *float64,
 	diskUsageFn DiskUsageFunc,
 ) checks.CheckResult {
+	return CheckDiskSpaceWithEnv(repoRoot, cfg, minFreeGBOverride, diskUsageFn, nil, "")
+}
+
+// CheckDiskSpaceWithEnv checks available disk space with optional CLI
+// threshold override, injectable DiskUsageFunc, and explicit Env/Platform
+// for hermetic tilde expansion on hygiene.disk_check_path.
+func CheckDiskSpaceWithEnv(
+	repoRoot string,
+	cfg *config.Config,
+	minFreeGBOverride *float64,
+	diskUsageFn DiskUsageFunc,
+	env map[string]string,
+	platform string,
+) checks.CheckResult {
 	if cfg == nil {
 		defaultCfg, _ := config.DefaultConfigForProfile("standard")
 		cfg = defaultCfg
@@ -263,7 +277,7 @@ func CheckDiskSpaceWithOptions(
 	configuredPath := cfg.Hygiene.DiskCheckPath
 	var target string
 	if configuredPath != "" {
-		expandedPath, expErr := config.ExpandUser(configuredPath)
+		expandedPath, expErr := config.ExpandUserWithEnv(configuredPath, env, platform)
 		if expErr != nil {
 			return checks.CheckResult{
 				Name:   "disk_space",
@@ -2435,7 +2449,10 @@ func checkSpecialists(
 		contextErr string
 	)
 	if (repoPresent && repoPreErr == nil) || (cachePresent && cachePreErr == nil) {
-		pkt, perr := skills.InspectRepoContext(ctx, repoRoot, cfg, skills.TailorContextOptions{})
+		pkt, perr := skills.InspectRepoContext(ctx, repoRoot, cfg, skills.TailorContextOptions{
+			Env:      opts.Env,
+			Platform: opts.Platform,
+		})
 		if perr != nil {
 			contextErr = skills.SanitizeTerminalText(prescreens.SanitizeSubprocessErrorText(perr.Error()))
 		} else {
@@ -3123,7 +3140,7 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 
 	results := []checks.CheckResult{
 		checkRuntime(),
-		CheckDiskSpaceWithOptions(root, effectiveCfg, opts.MinFreeGB, opts.DiskUsageFn),
+		CheckDiskSpaceWithEnv(root, effectiveCfg, opts.MinFreeGB, opts.DiskUsageFn, opts.Env, opts.Platform),
 		checkKitManifests(resolvedKit),
 		checkGlobalInstall(resolveOpts, sourceKitRoot),
 		checkSpecialists(ctx, root, resolveOpts, effectiveCfg, resolvedKit, opts, sharedConfigError),

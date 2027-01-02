@@ -754,10 +754,6 @@ func ResolveRepoSpecialistsDir(repoRoot string, cfg *config.Config) (string, err
 	return contained, nil
 }
 
-func openVerifiedRepoStoreRoot(repoRoot string, cfg *config.Config) (*os.Root, string, error) {
-	return openVerifiedRepoStoreRootWithEnv(repoRoot, cfg, nil, "")
-}
-
 func openVerifiedRepoStoreRootWithEnv(repoRoot string, cfg *config.Config, env map[string]string, platform string) (*os.Root, string, error) {
 	resolvedRepo, cleanedRepoDir, _, err := resolveRepoSpecialistsComponentsWithEnv(repoRoot, cfg, env, platform)
 	if err != nil {
@@ -1594,7 +1590,7 @@ func WriteTailoredSkill(opts TailorStoreOptions, domain, content string) (string
 	if err != nil {
 		return "", err
 	}
-	cacheID, err := RepoCacheID(opts.RepoRoot)
+	cacheID, err := repoCacheIDWithEnv(opts.RepoRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return "", err
 	}
@@ -1823,15 +1819,27 @@ func PromoteTailoredSkill(opts PromoteTailoredOptions) (*PromoteTailoredResult, 
 	if opts.Store.Config != nil && opts.Store.Config.Mode == config.ModeExcluded {
 		return nil, newSkillsError("directory is excluded by user config (projectless.exclude_paths)")
 	}
+	effHome := opts.Store.HomeDir
+	if effHome == "" {
+		effHome = opts.HomeDir
+	}
+	effEnv := opts.Store.Env
+	if effEnv == nil {
+		effEnv = opts.Env
+	}
+	effPlatform := opts.Store.Platform
+	if effPlatform == "" {
+		effPlatform = opts.Platform
+	}
 	if strings.TrimSpace(opts.Store.RepoRoot) != "" {
-		if err := verifyExistingRepoDir(opts.Store.RepoRoot, opts.Store.Env, opts.Store.Platform); err != nil {
+		if err := verifyExistingRepoDir(opts.Store.RepoRoot, effEnv, effPlatform); err != nil {
 			return nil, err
 		}
 		if opts.Store.Config == nil {
 			loaded, loadErr := config.Load(context.Background(), opts.Store.RepoRoot, config.LoadOptions{
-				HomeDir:  opts.HomeDir,
-				Env:      opts.Env,
-				Platform: opts.Platform,
+				HomeDir:  effHome,
+				Env:      effEnv,
+				Platform: effPlatform,
 			})
 			if loadErr != nil {
 				return nil, loadErr
@@ -1870,14 +1878,17 @@ func PromoteTailoredSkill(opts PromoteTailoredOptions) (*PromoteTailoredResult, 
 			}
 		}
 		var readErr error
-		srcPath, srcContent, readErr = readVerifiedRegularSkillFile(opts.SourcePath)
+		srcPath, srcContent, readErr = readVerifiedRegularSkillFile(opts.SourcePath, effEnv, effPlatform)
 		if readErr != nil {
 			return nil, readErr
 		}
 		valRes, valErr := ValidateTailoredSkillContent(context.Background(), srcPath, srcContent, ValidateTailoredOptions{
-			Domain: expectedSlug,
-			Config: opts.Store.Config,
-			Now:    opts.Store.Now,
+			Domain:   expectedSlug,
+			Config:   opts.Store.Config,
+			HomeDir:  effHome,
+			Env:      effEnv,
+			Platform: effPlatform,
+			Now:      opts.Store.Now,
 		})
 		if valErr != nil {
 			return nil, valErr
@@ -1886,7 +1897,7 @@ func PromoteTailoredSkill(opts PromoteTailoredOptions) (*PromoteTailoredResult, 
 			return nil, formatPromotionValidationError(srcPath, valRes)
 		}
 		slug = valRes.Meta.Domain
-		promotedFrom = deriveFilePromotedFrom(srcPath, opts.Store.RepoRoot, slug, opts.Store.Env, opts.Store.Platform)
+		promotedFrom = deriveFilePromotedFrom(srcPath, opts.Store.RepoRoot, slug, effEnv, effPlatform)
 	} else {
 		var err error
 		slug, err = ValidateDomainSlug(opts.Domain)
@@ -1896,15 +1907,9 @@ func PromoteTailoredSkill(opts PromoteTailoredOptions) (*PromoteTailoredResult, 
 
 		// Locate source tailored skill safely, propagating hermetic home/env/platform settings.
 		srcStoreOpts := opts.Store
-		if srcStoreOpts.HomeDir == "" {
-			srcStoreOpts.HomeDir = opts.HomeDir
-		}
-		if srcStoreOpts.Env == nil {
-			srcStoreOpts.Env = opts.Env
-		}
-		if srcStoreOpts.Platform == "" {
-			srcStoreOpts.Platform = opts.Platform
-		}
+		srcStoreOpts.HomeDir = effHome
+		srcStoreOpts.Env = effEnv
+		srcStoreOpts.Platform = effPlatform
 		if target == "repo" {
 			srcStoreOpts.StorageOverride = string(TailoredStorageCache)
 		}
@@ -1915,9 +1920,12 @@ func PromoteTailoredSkill(opts PromoteTailoredOptions) (*PromoteTailoredResult, 
 
 		// Mandatory fail-closed validation before promotion (structural, depth, reserved-name, secret, anti-poisoning).
 		valRes, valErr := ValidateTailoredSkillContent(context.Background(), srcPath, srcContent, ValidateTailoredOptions{
-			Domain: slug,
-			Config: opts.Store.Config,
-			Now:    opts.Store.Now,
+			Domain:   slug,
+			Config:   opts.Store.Config,
+			HomeDir:  effHome,
+			Env:      effEnv,
+			Platform: effPlatform,
+			Now:      opts.Store.Now,
 		})
 		if valErr != nil {
 			return nil, valErr
@@ -1944,7 +1952,7 @@ func PromoteTailoredSkill(opts PromoteTailoredOptions) (*PromoteTailoredResult, 
 	}
 
 	if target == "repo" {
-		resolvedRepo, _, repoDirPath, err := resolveRepoSpecialistsComponentsWithEnv(opts.Store.RepoRoot, opts.Store.Config, opts.Store.Env, opts.Store.Platform)
+		resolvedRepo, _, repoDirPath, err := resolveRepoSpecialistsComponentsWithEnv(opts.Store.RepoRoot, opts.Store.Config, effEnv, effPlatform)
 		if err != nil {
 			return nil, err
 		}
@@ -1983,9 +1991,9 @@ func PromoteTailoredSkill(opts PromoteTailoredOptions) (*PromoteTailoredResult, 
 
 	// Target == "global": resolve harness global specialist skill directories.
 	resolveOpts := config.ResolveOptions{
-		HomeDir:  opts.HomeDir,
-		Env:      opts.Env,
-		Platform: opts.Platform,
+		HomeDir:  effHome,
+		Env:      effEnv,
+		Platform: effPlatform,
 	}
 	selectedHarnesses, err := selectPromoteHarnesses(opts, resolveOpts)
 	if err != nil {
@@ -2187,7 +2195,7 @@ func loadPromotionSource(
 	}
 
 	if kind == TailoredStorageCache {
-		cacheID, cidErr := RepoCacheID(storeOpts.RepoRoot)
+		cacheID, cidErr := repoCacheIDWithEnv(storeOpts.RepoRoot, storeOpts.Env, storeOpts.Platform)
 		if cidErr != nil {
 			return "", "", "", "", cidErr
 		}

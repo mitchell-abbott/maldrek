@@ -326,7 +326,7 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 		liveCtx           *skills.RepoContextPacket
 	)
 	if includeSkills {
-		liveCtx, err = skills.InspectRepoContext(ctx, root, cfg, skills.TailorContextOptions{})
+		liveCtx, err = skills.InspectRepoContext(ctx, root, cfg, skills.TailorContextOptions{Env: opts.Env})
 		if err != nil {
 			return nil, err
 		}

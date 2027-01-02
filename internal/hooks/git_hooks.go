@@ -76,8 +76,8 @@ func prepareMutatingHookConfig(
 	return ctx, cfg, nil
 }
 
-func resolveHookRepoRoot(repoRoot string) (string, error) {
-	expandedRepo, err := config.ExpandUser(repoRoot)
+func resolveHookRepoRoot(repoRoot string, env map[string]string, platform string) (string, error) {
+	expandedRepo, err := config.ExpandUserWithEnv(repoRoot, env, platform)
 	if err != nil {
 		return "", wrapHooksError(err, "unable to expand repository root: %s", prescreens.RedactSecretsInText(err.Error()))
 	}
@@ -119,8 +119,8 @@ func renderManagedHookScript(hookName string) string {
 	return fmt.Sprintf("#!/bin/sh\n%s v1 (%s)\nexec maldrek hooks run %s -- \"$@\"\n", ManagedHookMarker, hookName, hookName)
 }
 
-func resolveGitHooksDir(ctx context.Context, repoRoot string) (gitToplevel, hooksDir string, err error) {
-	resolvedRepo, err := resolveHookRepoRoot(repoRoot)
+func resolveGitHooksDir(ctx context.Context, repoRoot string, env map[string]string, platform string) (gitToplevel, hooksDir string, err error) {
+	resolvedRepo, err := resolveHookRepoRoot(repoRoot, env, platform)
 	if err != nil {
 		return "", "", err
 	}
@@ -147,7 +147,7 @@ func resolveGitHooksDir(ctx context.Context, repoRoot string) (gitToplevel, hook
 	} else {
 		rawHooksPath := strings.TrimSpace(cfgRes.Stdout)
 		if rawHooksPath != "" {
-			expandedHooks, expErr := config.ExpandUser(rawHooksPath)
+			expandedHooks, expErr := config.ExpandUserWithEnv(rawHooksPath, env, platform)
 			if expErr != nil {
 				return "", "", wrapHooksError(expErr, "unable to expand core.hooksPath: %s", prescreens.RedactSecretsInText(expErr.Error()))
 			}
@@ -233,7 +233,7 @@ func InstallGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions) 
 		return nil, err
 	}
 
-	_, hooksDir, err := resolveGitHooksDir(ctx, repoRoot)
+	_, hooksDir, err := resolveGitHooksDir(ctx, repoRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
@@ -308,7 +308,7 @@ func UninstallGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions
 		return nil, err
 	}
 
-	_, hooksDir, err := resolveGitHooksDir(ctx, repoRoot)
+	_, hooksDir, err := resolveGitHooksDir(ctx, repoRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
@@ -393,7 +393,7 @@ func StatusGitHooks(ctx context.Context, repoRoot string, opts GitHookOptions) (
 		return nil, err
 	}
 
-	_, hooksDir, err := resolveGitHooksDir(ctx, repoRoot)
+	_, hooksDir, err := resolveGitHooksDir(ctx, repoRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}

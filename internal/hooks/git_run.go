@@ -2284,7 +2284,7 @@ func RunGitHook(
 		}, nil
 	}
 
-	resolvedRepo, err := resolveHookRepoRoot(repoRoot)
+	resolvedRepo, err := resolveHookRepoRoot(repoRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}

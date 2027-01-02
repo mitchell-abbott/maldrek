@@ -588,7 +588,7 @@ func resolveFindingsContext(
 	env map[string]string,
 	requireBranch bool,
 ) (*findingsContext, error) {
-	root, err := nits.ResolveExistingRepoRoot(repoRoot)
+	root, err := nits.ResolveExistingRepoRootWithEnv(repoRoot, env, "")
 	if err != nil {
 		return nil, err
 	}

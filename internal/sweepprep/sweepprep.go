@@ -1276,7 +1276,7 @@ func runPreSweepChecksWithEnv(
 	resolvedGitIn *checkbar.ResolvedGitInput,
 ) ([]checks.CheckResult, []findings.NonConvergenceWarning, error) {
 	results := make([]checks.CheckResult, 0, 16)
-	results = append(results, doctor.CheckDiskSpaceWithOptions(repoRoot, cfg, nil, diskUsageFn))
+	results = append(results, doctor.CheckDiskSpaceWithEnv(repoRoot, cfg, nil, diskUsageFn, env, ""))
 
 	syncDocChecks, err := checkbar.RunRepoSyncAndDocChecks(ctx, repoRoot, cfg, config.LoadOptions{HomeDir: homeDir, Env: env})
 	if err != nil {
@@ -3300,7 +3300,7 @@ func routeSweepSpecialistsPhase(
 	simp sweepSimplifyResult,
 	opts SweepOptions,
 ) (*skills.DiffSkillRouting, *skills.RepoContextPacket, error) {
-	liveCtx, ctxErr := skills.InspectRepoContext(ctx, root, cfg, skills.TailorContextOptions{})
+	liveCtx, ctxErr := skills.InspectRepoContext(ctx, root, cfg, skills.TailorContextOptions{Env: opts.Env})
 	if ctxErr != nil {
 		return nil, nil, ctxErr
 	}

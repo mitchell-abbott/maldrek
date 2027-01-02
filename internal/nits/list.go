@@ -190,7 +190,7 @@ func ListNits(ctx context.Context, repo string, opts ListNitsOptions) (*NitsList
 		}
 	}
 
-	root, err := ResolveExistingRepoRoot(repo)
+	root, err := ResolveExistingRepoRootWithEnv(repo, opts.Env, "")
 	if err != nil {
 		return nil, err
 	}

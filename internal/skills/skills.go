@@ -1124,7 +1124,7 @@ func DiscoverSkills(ctx context.Context, opts DiscoverOptions) (*SkillsInventory
 	return discoverSkillsWithConfig(ctx, opts, nil)
 }
 
-func resolveSkillsRepoDir(repoRoot string, defaultDot bool) (string, error) {
+func resolveSkillsRepoDir(repoRoot string, defaultDot bool, env map[string]string, platform string) (string, error) {
 	rawRepo := repoRoot
 	if defaultDot {
 		rawRepo = strings.TrimSpace(repoRoot)
@@ -1132,7 +1132,7 @@ func resolveSkillsRepoDir(repoRoot string, defaultDot bool) (string, error) {
 			rawRepo = "."
 		}
 	}
-	expanded, err := config.ExpandUser(rawRepo)
+	expanded, err := config.ExpandUserWithEnv(rawRepo, env, platform)
 	if err != nil {
 		return "", wrapSkillsError(
 			err,
@@ -1168,11 +1168,11 @@ func resolveSkillsRepoDir(repoRoot string, defaultDot bool) (string, error) {
 	return resolved, nil
 }
 
-func resolveSkillsHomeDir(homeDir string) (string, error) {
+func resolveSkillsHomeDir(homeDir string, env map[string]string, platform string) (string, error) {
 	if homeDir == "" {
 		return "", nil
 	}
-	expanded, err := config.ExpandUser(homeDir)
+	expanded, err := config.ExpandUserWithEnv(homeDir, env, platform)
 	if err != nil {
 		return "", wrapSkillsError(
 			err,
@@ -1193,12 +1193,12 @@ func resolveSkillsHomeDir(homeDir string) (string, error) {
 	return resolved, nil
 }
 
-func resolveSkillsRepoAndHomeDirs(repoRoot, homeDir string, defaultDot bool) (string, string, error) {
-	root, err := resolveSkillsRepoDir(repoRoot, defaultDot)
+func resolveSkillsRepoAndHomeDirs(repoRoot, homeDir string, defaultDot bool, env map[string]string, platform string) (string, string, error) {
+	root, err := resolveSkillsRepoDir(repoRoot, defaultDot, env, platform)
 	if err != nil {
 		return "", "", err
 	}
-	resolvedHome, err := resolveSkillsHomeDir(homeDir)
+	resolvedHome, err := resolveSkillsHomeDir(homeDir, env, platform)
 	if err != nil {
 		return "", "", err
 	}
@@ -1257,7 +1257,7 @@ func discoverSkillsWithConfig(
 		hasSpecialistsCfg = true
 	}
 
-	resolvedHome, err := resolveSkillsHomeDir(opts.HomeDir)
+	resolvedHome, err := resolveSkillsHomeDir(opts.HomeDir, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
@@ -1265,7 +1265,7 @@ func discoverSkillsWithConfig(
 	if preResolvedCfg != nil {
 		applyCfg(preResolvedCfg)
 	} else if opts.RepoRoot != "" {
-		resolvedRepo, rerr := resolveSkillsRepoDir(opts.RepoRoot, false)
+		resolvedRepo, rerr := resolveSkillsRepoDir(opts.RepoRoot, false, opts.Env, opts.Platform)
 		if rerr != nil {
 			return nil, rerr
 		}

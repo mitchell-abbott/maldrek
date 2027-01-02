@@ -5300,3 +5300,72 @@ func TestLookupEnvHome(t *testing.T) {
 		}
 	}
 }
+
+func TestFindRepoRootWithEnv(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	envHome := filepath.Join(tmp, "env-home-sentinel")
+	repo := filepath.Join(envHome, "proj")
+	sub := filepath.Join(repo, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"light\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantRepo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		wantRepo = filepath.Clean(repo)
+	}
+
+	// POSIX HOME expansion walks upward to .maldrek.toml.
+	posixEnv := map[string]string{"HOME": envHome}
+	got, err := config.FindRepoRootWithEnv("~/proj/sub", posixEnv, "linux")
+	if err != nil {
+		t.Fatalf("FindRepoRootWithEnv(posix) error: %v", err)
+	}
+	if filepath.Clean(got) != filepath.Clean(wantRepo) {
+		t.Fatalf("FindRepoRootWithEnv(posix) = %q, want %q", got, wantRepo)
+	}
+
+	// Windows USERPROFILE expansion walks upward to .maldrek.toml.
+	winEnv := map[string]string{"USERPROFILE": envHome}
+	gotWin, err := config.FindRepoRootWithEnv("~/proj/sub", winEnv, "windows")
+	if err != nil {
+		t.Fatalf("FindRepoRootWithEnv(windows) error: %v", err)
+	}
+	if filepath.Clean(gotWin) != filepath.Clean(wantRepo) {
+		t.Fatalf("FindRepoRootWithEnv(windows) = %q, want %q", gotWin, wantRepo)
+	}
+
+	// .git boundary stops upward walk before parent .maldrek.toml.
+	parentRepo := filepath.Join(envHome, "parent")
+	nestedGit := filepath.Join(parentRepo, "child")
+	nestedSub := filepath.Join(nestedGit, "deep")
+	if err := os.MkdirAll(filepath.Join(nestedGit, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(nestedSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(parentRepo, config.ConfigFilename), []byte("[maldrek]\nprofile = \"light\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantNested, err := filepath.EvalSymlinks(nestedSub)
+	if err != nil {
+		wantNested = filepath.Clean(nestedSub)
+	}
+	gotNested, err := config.FindRepoRootWithEnv("~/parent/child/deep", posixEnv, "linux")
+	if err != nil {
+		t.Fatalf("FindRepoRootWithEnv(.git boundary) error: %v", err)
+	}
+	if filepath.Clean(gotNested) != filepath.Clean(wantNested) {
+		t.Fatalf("FindRepoRootWithEnv(.git boundary) = %q, want %q", gotNested, wantNested)
+	}
+
+	// Empty non-nil env fails closed instead of falling back to host HOME.
+	if _, err := config.FindRepoRootWithEnv("~/proj/sub", map[string]string{}, "linux"); err == nil {
+		t.Fatal("expected FindRepoRootWithEnv to fail closed when explicit env omits HOME")
+	}
+}

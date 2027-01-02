@@ -6897,3 +6897,141 @@ func TestGuardAuditCommandClassification(t *testing.T) {
 		}
 	}
 }
+
+func TestHooksTildeRepoAndSkillPathsHonorInjectedEnv(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	tmp := t.TempDir()
+	envHome := filepath.Join(tmp, "hooks-env-home-sentinel")
+	repo := filepath.Join(envHome, "repo")
+	customHooksDir := filepath.Join(envHome, "custom-hooks")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(customHooksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resolvedEnvHome, err := filepath.EvalSymlinks(envHome)
+	if err != nil {
+		resolvedEnvHome = envHome
+	}
+	env := map[string]string{
+		"HOME":            resolvedEnvHome,
+		"USERPROFILE":     resolvedEnvHome,
+		"XDG_CONFIG_HOME": filepath.Join(resolvedEnvHome, ".config"),
+		"APPDATA":         filepath.Join(resolvedEnvHome, ".config"),
+		"LOCALAPPDATA":    filepath.Join(resolvedEnvHome, ".local"),
+		"XDG_CACHE_HOME":  filepath.Join(resolvedEnvHome, ".cache"),
+		"XDG_STATE_HOME":  filepath.Join(resolvedEnvHome, ".local", "state"),
+	}
+	testutil.CloneGitRepo(t, repo, "main")
+	if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte(minimalProjectTOML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	testutil.RunGit(t, repo, "add", ".")
+	testutil.RunGit(t, repo, "commit", "-m", "init")
+	testutil.RunGit(t, repo, "config", "core.hooksPath", "~/custom-hooks")
+	testutil.SetBranchPureFS(t, repo, "feat/hooks-env-tilde")
+
+	// InstallGitHooks + StatusGitHooks expand both ~/repo and core.hooksPath=~/custom-hooks against opts.Env.
+	installRes, err := InstallGitHooks(ctx, "~/repo", GitHookOptions{
+		Hooks: []string{"pre-commit"},
+		Env:   env,
+	})
+	if err != nil {
+		t.Fatalf("InstallGitHooks(~/repo) error: %v", err)
+	}
+	if !strings.HasPrefix(installRes.HooksDir, resolvedEnvHome) {
+		t.Fatalf("InstallGitHooks.HooksDir = %q, want under %q", installRes.HooksDir, resolvedEnvHome)
+	}
+	statusRes, err := StatusGitHooks(ctx, "~/repo", GitHookOptions{
+		Hooks: []string{"pre-commit"},
+		Env:   env,
+	})
+	if err != nil {
+		t.Fatalf("StatusGitHooks(~/repo) error: %v", err)
+	}
+	if !strings.HasPrefix(statusRes.HooksDir, resolvedEnvHome) {
+		t.Fatalf("StatusGitHooks.HooksDir = %q, want under %q", statusRes.HooksDir, resolvedEnvHome)
+	}
+
+	// RunGitHook honors opts.Env for ~/repo expansion.
+	if _, err := RunGitHook(ctx, "~/repo", "pre-commit", nil, nil, GitHookOptions{Env: env}); err != nil {
+		// Hook execution may fail bar checks in minimal fixture; verify error is not a tilde expansion failure.
+		if strings.Contains(err.Error(), "no such file") && strings.Contains(err.Error(), "~/repo") {
+			t.Fatalf("RunGitHook failed to expand ~/repo via opts.Env: %v", err)
+		}
+	}
+
+	// InstallHarnessHooks expands ~/repo against opts.Env.
+	harnessRes, err := InstallHarnessHooks(ctx, "~/repo", HarnessHookOptions{
+		Harness: "claude",
+		DryRun:  true,
+		Env:     env,
+	})
+	if err != nil {
+		t.Fatalf("InstallHarnessHooks(~/repo) error: %v", err)
+	}
+	if !strings.HasPrefix(harnessRes.SettingsPath, resolvedEnvHome) {
+		t.Fatalf("InstallHarnessHooks.SettingsPath = %q, want under %q", harnessRes.SettingsPath, resolvedEnvHome)
+	}
+
+	// EvaluateGuard (PreToolUse + PostToolUse + ~/.../SKILL.md binding) expands strictly against opts.Env.
+	guardInput, err := prescreens.MarshalJSONNoEscape(GuardInput{
+		Cwd:       "~/repo",
+		ToolName:  "Read",
+		ToolInput: map[string]any{"file_path": "~/repo/README.md"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decPre, err := EvaluateGuard(ctx, "~/repo", guardInput, GuardOptions{Env: env})
+	if err != nil {
+		t.Fatalf("EvaluateGuard PreToolUse error: %v", err)
+	}
+	if decPre.Decision != GuardDecisionAllow {
+		t.Fatalf("EvaluateGuard PreToolUse = %+v, want allow", decPre)
+	}
+
+	postInput, err := prescreens.MarshalJSONNoEscape(GuardInput{
+		HookEventName: "PostToolUse",
+		Cwd:           "~/repo",
+		ToolName:      "Write",
+		ToolInput:     map[string]any{"file_path": "~/repo/main.go"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EvaluateGuard(ctx, "~/repo", postInput, GuardOptions{Env: env}); err != nil {
+		t.Fatalf("EvaluateGuard PostToolUse error: %v", err)
+	}
+
+	// Subagent skill binding tilde path expands against opts.Env.
+	if expanded, ok := expandSkillTildePath("~/.gemini/skills/demo/SKILL.md", envHome, env, "linux"); !ok || !strings.HasPrefix(expanded, envHome) {
+		t.Fatalf("expandSkillTildePath = (%q, %v), want prefix %q", expanded, ok, envHome)
+	}
+	if isSpecialistAuthorSkillPath("~/repo/.maldrek/specialists/demo/SKILL.md", "", map[string]string{}, "linux") {
+		t.Fatal("expected isSpecialistAuthorSkillPath to return false when explicit env omits HOME")
+	}
+
+	// EvaluateGuard with ~/repo and empty non-nil env must fail closed instead of resolving host HOME.
+	if _, err := EvaluateGuard(ctx, "~/nonexistent-env-probe", guardInput, GuardOptions{
+		Env:      map[string]string{},
+		Platform: "linux",
+	}); err == nil {
+		t.Fatal("expected EvaluateGuard to fail closed when explicit env omits HOME")
+	}
+
+	// CheckCompaction honors opts.Env for ~/repo expansion.
+	ccRes, err := CheckCompaction(ctx, "~/repo", []byte(`{}`), CompactionCheckOptions{
+		Format: "antigravity",
+		Env:    env,
+	})
+	if err != nil {
+		t.Fatalf("CheckCompaction(~/repo) error: %v", err)
+	}
+	if ccRes == nil {
+		t.Fatal("expected non-nil CompactionCheckResult")
+	}
+}

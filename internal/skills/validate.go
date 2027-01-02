@@ -567,7 +567,7 @@ func rawFileBaseName(raw string) string {
 // leaves and dot-dot symlink hops, non-regular files (directories, FIFOs,
 // devices, sockets), files exceeding MaxSkillReadBytes (never truncating), and
 // invalid UTF-8.
-func readVerifiedRegularSkillFile(rawPath string) (string, string, error) {
+func readVerifiedRegularSkillFile(rawPath string, env map[string]string, platform string) (string, string, error) {
 	trimmed := strings.TrimSpace(rawPath)
 	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
 		return "", "", newSkillsError("skill file path must be a non-empty valid path")
@@ -575,7 +575,7 @@ func readVerifiedRegularSkillFile(rawPath string) (string, string, error) {
 	if strings.HasSuffix(trimmed, "/") || (runtime.GOOS == "windows" && strings.HasSuffix(trimmed, `\`)) {
 		return "", "", newSkillsError("skill file path must not end with a path separator: %s", rawPath)
 	}
-	expanded, err := config.ExpandUser(trimmed)
+	expanded, err := config.ExpandUserWithEnv(trimmed, env, platform)
 	if err != nil {
 		return "", "", wrapSkillsError(err, "unable to expand skill path %q: %v", prescreens.RedactSecretsInText(rawPath), err)
 	}
@@ -667,7 +667,7 @@ func ValidateTailoredSkillFile(
 		opts.Config = loaded
 	}
 
-	fullPath, content, err := readVerifiedRegularSkillFile(skillPath)
+	fullPath, content, err := readVerifiedRegularSkillFile(skillPath, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
@@ -729,6 +729,8 @@ func ValidateTailoredSkillContent(
 		}
 		inspected, err := InspectRepoContext(ctx, opts.RepoRoot, cfg, TailorContextOptions{
 			MaldrekVersion: opts.MaldrekVersion,
+			Env:            opts.Env,
+			Platform:       opts.Platform,
 		})
 		if err != nil {
 			return nil, err

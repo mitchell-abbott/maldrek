@@ -656,7 +656,13 @@ func formatRowForNitsFile(nf *NitsFile, row NitRow, forceIssueCol bool) string {
 // ResolveExistingRepoRoot expands and resolves repoRoot, verifying that it
 // exists and is a directory. Shared with internal/findings.
 func ResolveExistingRepoRoot(repoRoot string) (string, error) {
-	expanded, err := config.ExpandUser(repoRoot)
+	return ResolveExistingRepoRootWithEnv(repoRoot, nil, "")
+}
+
+// ResolveExistingRepoRootWithEnv expands (using ExpandUserWithEnv) and resolves
+// repoRoot, verifying that it exists and is a directory. Shared with internal/findings.
+func ResolveExistingRepoRootWithEnv(repoRoot string, env map[string]string, platform string) (string, error) {
+	expanded, err := config.ExpandUserWithEnv(repoRoot, env, platform)
 	if err != nil {
 		return "", wrapConfigError(err, "unable to resolve repository directory %s: %v", repoRoot, err)
 	}
@@ -911,7 +917,7 @@ type nitsTarget struct {
 }
 
 func resolveNitsTargetForCommand(ctx context.Context, repoRoot string, nitsDir *string, homeDir string, env map[string]string) (*nitsTarget, error) {
-	root, err := ResolveExistingRepoRoot(repoRoot)
+	root, err := ResolveExistingRepoRootWithEnv(repoRoot, env, "")
 	if err != nil {
 		return nil, err
 	}
@@ -1393,7 +1399,7 @@ func AddNit(ctx context.Context, repoRoot string, opts AddNitOptions) (*AddNitRe
 		return nil, err
 	}
 
-	root, err := ResolveExistingRepoRoot(repoRoot)
+	root, err := ResolveExistingRepoRootWithEnv(repoRoot, opts.Env, "")
 	if err != nil {
 		return nil, err
 	}

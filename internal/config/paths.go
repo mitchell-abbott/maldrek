@@ -449,14 +449,15 @@ func IsPathExcluded(target string, excludePaths []string, homeDir string) bool {
 	return isPathExcludedWithEnv(target, excludePaths, homeDir, nil, "")
 }
 
-// FindRepoRoot walks upward from start to locate the nearest .maldrek.toml
-// (or legacy .stewardkit.toml when .maldrek.toml is absent), stopping at a
-// .git boundary or filesystem root.
+// FindRepoRootWithEnv walks upward from start (expanding leading "~" via
+// ExpandUserWithEnv) to locate the nearest .maldrek.toml (or legacy
+// .stewardkit.toml when .maldrek.toml is absent), stopping at a .git
+// boundary or filesystem root.
 //
 // If start does not exist, returns the resolved path immediately without walking
 // upward so typo paths fail closed.
-func FindRepoRoot(start string) (string, error) {
-	raw, err := ExpandUser(start)
+func FindRepoRootWithEnv(start string, env map[string]string, platform string) (string, error) {
+	raw, err := ExpandUserWithEnv(start, env, platform)
 	if err != nil {
 		return "", wrapConfigError(err, "unable to resolve repository path %s: %v", start, err)
 	}
@@ -502,6 +503,11 @@ func FindRepoRoot(start string) (string, error) {
 		}
 		cur = parent
 	}
+}
+
+// FindRepoRoot delegates to FindRepoRootWithEnv(start, nil, "").
+func FindRepoRoot(start string) (string, error) {
+	return FindRepoRootWithEnv(start, nil, "")
 }
 
 func isExplicitTOMLPath(p string) bool {

@@ -66,7 +66,7 @@ func resolveActiveHookRepoConfig(
 ) (outCtx context.Context, cfg *config.Config, resolvedRepo string, excluded bool, err error) {
 	effectiveRepoRoot := strings.TrimSpace(rawRepoRoot)
 	if provided == nil && effectiveRepoRoot != "" {
-		if found, ferr := config.FindRepoRoot(effectiveRepoRoot); ferr == nil && found != "" {
+		if found, ferr := config.FindRepoRootWithEnv(effectiveRepoRoot, resolveOpts.Env, resolveOpts.Platform); ferr == nil && found != "" {
 			effectiveRepoRoot = found
 		}
 	}
@@ -74,7 +74,7 @@ func resolveActiveHookRepoConfig(
 	if err != nil || excluded {
 		return outCtx, cfg, effectiveRepoRoot, excluded, err
 	}
-	resolvedRepo, err = resolveHookRepoRoot(effectiveRepoRoot)
+	resolvedRepo, err = resolveHookRepoRoot(effectiveRepoRoot, resolveOpts.Env, resolveOpts.Platform)
 	if err != nil {
 		return outCtx, cfg, "", false, err
 	}

@@ -553,7 +553,7 @@ func SyncRepoSpecialistsMetadata(ctx context.Context, opts SyncMetadataOptions) 
 	if trimmedRoot == "" || strings.ContainsRune(trimmedRoot, 0) {
 		return nil, newSkillsError("repository root must be a non-empty valid path")
 	}
-	expandedRepo, err := config.ExpandUser(trimmedRoot)
+	expandedRepo, err := config.ExpandUserWithEnv(trimmedRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, wrapSkillsError(err, "unable to expand repository root %q: %s", prescreens.RedactSecretsInText(opts.RepoRoot), prescreens.RedactSecretsInText(err.Error()))
 	}
@@ -609,6 +609,8 @@ func SyncRepoSpecialistsMetadata(ctx context.Context, opts SyncMetadataOptions) 
 
 	pkt, err := InspectRepoContext(ctx, resolvedRepo, cfg, TailorContextOptions{
 		MaldrekVersion: opts.MaldrekVersion,
+		Env:            opts.Env,
+		Platform:       opts.Platform,
 	})
 	if err != nil {
 		return nil, err

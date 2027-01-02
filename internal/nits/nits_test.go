@@ -3402,3 +3402,80 @@ func TestNitsGlobalModeSkipGitContextEmptyPATH(t *testing.T) {
 		t.Fatalf("ArchiveNits global chat error = %v, want state_mode = 'chat' message", archErr)
 	}
 }
+
+func TestResolveExistingRepoRootWithEnvAndNitsEnvTilde(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tmp := t.TempDir()
+	envHome := filepath.Join(tmp, "nits-env-home-sentinel")
+	repo := filepath.Join(envHome, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeProjectConfig(t, repo, "UTC", "24h", "docs/nits")
+	initGitRepo(t, repo, "feat/nits-env-tilde")
+	env := map[string]string{
+		"HOME":            envHome,
+		"USERPROFILE":     envHome,
+		"XDG_CONFIG_HOME": filepath.Join(envHome, ".config"),
+		"APPDATA":         filepath.Join(envHome, ".config"),
+		"LOCALAPPDATA":    filepath.Join(envHome, ".local"),
+		"XDG_CACHE_HOME":  filepath.Join(envHome, ".cache"),
+		"XDG_STATE_HOME":  filepath.Join(envHome, ".local", "state"),
+	}
+
+	resolvedEnvHome, err := filepath.EvalSymlinks(envHome)
+	if err != nil {
+		resolvedEnvHome = envHome
+	}
+	gotRoot, err := ResolveExistingRepoRootWithEnv("~/repo", env, "")
+	if err != nil {
+		t.Fatalf("ResolveExistingRepoRootWithEnv error: %v", err)
+	}
+	if !strings.HasPrefix(gotRoot, resolvedEnvHome) {
+		t.Fatalf("ResolveExistingRepoRootWithEnv = %q, want under %q", gotRoot, resolvedEnvHome)
+	}
+	if _, err := ResolveExistingRepoRootWithEnv("~/repo", map[string]string{}, "linux"); err == nil {
+		t.Fatal("expected ResolveExistingRepoRootWithEnv to fail closed when explicit env omits HOME")
+	}
+
+	fixedNow := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	addRes, err := AddNit(ctx, "~/repo", AddNitOptions{
+		Category: "style",
+		Location: "cli",
+		Note:     "Hermetic env tilde nit",
+		Status:   strPtr("Open"),
+		Env:      env,
+		Now:      &fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("AddNit(~/repo) error: %v", err)
+	}
+	if !addRes.Written {
+		t.Fatalf("expected AddNit to write nit, got %+v", addRes)
+	}
+
+	listRes, err := ListNits(ctx, "~/repo", ListNitsOptions{Env: env})
+	if err != nil {
+		t.Fatalf("ListNits(~/repo) error: %v", err)
+	}
+	if listRes.TotalCount == 0 || len(listRes.Items) == 0 {
+		t.Fatalf("expected listed nit under envHome repo, got %+v", listRes)
+	}
+
+	lintRes, err := LintNits(ctx, "~/repo", LintOptions{Env: env})
+	if err != nil {
+		t.Fatalf("LintNits(~/repo) error: %v", err)
+	}
+	if !lintRes.OK {
+		t.Fatalf("expected LintNits(~/repo) ok=true, got %+v", lintRes)
+	}
+
+	if _, err := ResolveNit(ctx, "~/repo", ResolveOptions{
+		ID:  listRes.Items[0].ID,
+		Env: env,
+	}); err != nil {
+		t.Fatalf("ResolveNit(~/repo) error: %v", err)
+	}
+}

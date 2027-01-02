@@ -82,7 +82,7 @@ func (a *App) newSkillsBlueprintsCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("skills blueprints", err, common.asJSON)
 			}
-			repo, err := config.FindRepoRoot(expandedRepo)
+			repo, err := config.FindRepoRootWithEnv(expandedRepo, a.envMap(), "")
 			if err != nil {
 				return a.emitError("skills blueprints", err, common.asJSON)
 			}
@@ -384,8 +384,12 @@ func (a *App) newSkillsValidateCommand() *cobra.Command {
 				if allCache {
 					storage = skills.TailoredStorageCache
 				}
+				expandedRepo, err := config.ExpandUserWithEnv(repoFlag, a.envMap(), "")
+				if err != nil {
+					return a.emitError("skills validate", err, common.asJSON)
+				}
 				report, err := skills.ValidateTailoredStoreBatch(cmd.Context(), skills.BatchValidationOptions{
-					RepoRoot:          repoFlag,
+					RepoRoot:          expandedRepo,
 					Storage:           storage,
 					StrictFingerprint: strictFingerprint,
 					CacheDirOverride:  cacheDirFlag,
@@ -463,7 +467,7 @@ func (a *App) newSkillsValidateCommand() *cobra.Command {
 				if err != nil {
 					return a.emitError("skills validate", err, common.asJSON)
 				}
-				repo, err := config.FindRepoRoot(expandedRepo)
+				repo, err := config.FindRepoRootWithEnv(expandedRepo, a.envMap(), "")
 				if err != nil {
 					return a.emitError("skills validate", err, common.asJSON)
 				}
@@ -860,7 +864,7 @@ func (a *App) loadTailorRepoConfig(ctx context.Context, repoFlag, homeFlag strin
 	if err != nil {
 		return "", "", nil, err
 	}
-	repo, err := config.FindRepoRoot(expandedRepo)
+	repo, err := config.FindRepoRootWithEnv(expandedRepo, a.envMap(), "")
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -886,7 +890,7 @@ func (a *App) loadTailorRepoContext(ctx context.Context, repoFlag, homeFlag stri
 	if err != nil {
 		return nil, err
 	}
-	repo, err := config.FindRepoRoot(expandedRepo)
+	repo, err := config.FindRepoRootWithEnv(expandedRepo, a.envMap(), "")
 	if err != nil {
 		return nil, err
 	}
@@ -901,7 +905,7 @@ func (a *App) loadTailorRepoContext(ctx context.Context, repoFlag, homeFlag stri
 	if cfg.Mode == config.ModeExcluded {
 		return nil, &skills.SkillsError{Msg: "directory is excluded by user config (projectless.exclude_paths)"}
 	}
-	pkt, err := skills.InspectRepoContext(ctx, repo, cfg, skills.TailorContextOptions{})
+	pkt, err := skills.InspectRepoContext(ctx, repo, cfg, skills.TailorContextOptions{Env: a.envMap()})
 	if err != nil {
 		return nil, err
 	}

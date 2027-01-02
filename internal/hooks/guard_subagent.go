@@ -195,14 +195,14 @@ func extractSubagentSkillPaths(prompt string) []string {
 	return out
 }
 
-func expandSkillTildePath(raw, homeDir string) (string, bool) {
+func expandSkillTildePath(raw, homeDir string, env map[string]string, platform string) (string, bool) {
 	if raw == "" || raw == "~" || strings.IndexByte(raw, 0) >= 0 || hasRawDotDotSegment(raw) {
 		return "", false
 	}
 	if strings.HasPrefix(raw, "~/") || strings.HasPrefix(raw, `~\`) {
 		base := strings.TrimSpace(homeDir)
 		if base == "" {
-			expanded, err := config.ExpandUser("~")
+			expanded, err := config.ExpandUserWithEnv("~", env, platform)
 			if err != nil || strings.TrimSpace(expanded) == "" {
 				return "", false
 			}
@@ -243,7 +243,7 @@ func isUnsafeSpecialistFileErr(err error) bool {
 // resolveSkillDiskPath resolves raw against resolvedRoot/homeDir using simple
 // filepath.Clean + leaf symlink/junction checks.
 func resolveSkillDiskPath(raw, resolvedRoot string, opts GuardOptions) (absPath, repoRel, parentBase string, err error) {
-	expanded, ok := expandSkillTildePath(raw, opts.HomeDir)
+	expanded, ok := expandSkillTildePath(raw, opts.HomeDir, opts.Env, opts.Platform)
 	if !ok {
 		return "", "", "", fsutil.ErrInvalidPath
 	}
@@ -448,7 +448,7 @@ func isReservedStewardSkill(parentBase string, fm map[string]string) bool {
 }
 
 func isCacheTailoredSkillPath(raw, resolvedRoot string, cfg *config.Config, opts GuardOptions) bool {
-	expanded, ok := expandSkillTildePath(raw, opts.HomeDir)
+	expanded, ok := expandSkillTildePath(raw, opts.HomeDir, opts.Env, opts.Platform)
 	if !ok || !filepath.IsAbs(expanded) {
 		return false
 	}
@@ -673,7 +673,7 @@ func (r *subagentSkillResolver) hasExistingRegularSkillFile(candidates []string)
 }
 
 func (r *subagentSkillResolver) isSpecialistStoreOrCachePath(raw string) bool {
-	if isSpecialistAuthorSkillPath(raw, r.opts.HomeDir) || isCacheTailoredSkillPath(raw, r.resolvedRoot, r.cfg, r.opts) {
+	if isSpecialistAuthorSkillPath(raw, r.opts.HomeDir, r.opts.Env, r.opts.Platform) || isCacheTailoredSkillPath(raw, r.resolvedRoot, r.cfg, r.opts) {
 		return true
 	}
 	_, repoRel, _, err := resolveSkillDiskPath(raw, r.resolvedRoot, r.opts)
@@ -684,8 +684,8 @@ func (r *subagentSkillResolver) isSpecialistStoreOrCachePath(raw string) bool {
 	return isRepoSpec
 }
 
-func isSpecialistAuthorSkillPath(raw, homeDir string) bool {
-	expanded, ok := expandSkillTildePath(raw, homeDir)
+func isSpecialistAuthorSkillPath(raw, homeDir string, env map[string]string, platform string) bool {
+	expanded, ok := expandSkillTildePath(raw, homeDir, env, platform)
 	if !ok {
 		return false
 	}
@@ -699,7 +699,7 @@ func isValidSpecialistAuthorPrompt(prompt string, cfg *config.Config, opts Guard
 	}
 	if indexFoldASCII(prompt, "loaded skill:") >= 0 {
 		for _, p := range extractSubagentSkillPaths(prompt) {
-			if isSpecialistAuthorSkillPath(p, opts.HomeDir) {
+			if isSpecialistAuthorSkillPath(p, opts.HomeDir, opts.Env, opts.Platform) {
 				return true
 			}
 		}
@@ -875,7 +875,7 @@ func (r *subagentSkillResolver) resolveBoundInfo(
 		if isValidSpecialistAuthorPrompt(prompt, r.cfg, r.opts) {
 			loadedSet["specialist-author"] = true
 			for _, p := range extractLoadedSkillPaths(prompt) {
-				if isSpecialistAuthorSkillPath(p, r.opts.HomeDir) {
+				if isSpecialistAuthorSkillPath(p, r.opts.HomeDir, r.opts.Env, r.opts.Platform) {
 					_, _ = resolveOne(p, true)
 				}
 			}
@@ -2707,7 +2707,7 @@ func checkConfigAntiTamperTargets(
 		if trimmed == "" || strings.ContainsRune(trimmed, 0) {
 			continue
 		}
-		expanded, err := expandGuardUserPath(trimmed, tildeHome)
+		expanded, err := expandGuardUserPath(trimmed, tildeHome, opts.Env, opts.Platform)
 		if err != nil {
 			continue
 		}

@@ -133,7 +133,7 @@ func checkStewardkitInitAntiTamperWithAdvisory(
 			continue
 		}
 		repoArg := stewardkitPositionalRepo(parsed, 1)
-		targetRoot := resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, repoArg, tildeHome, opts.Platform)
+		targetRoot := resolveStewardkitBaseDir(resolvedRoot, effectiveCwd, repoArg, tildeHome, opts.Env, opts.Platform)
 		if strings.TrimSpace(targetRoot) == "" {
 			if dec := blockOrWarn("cannot resolve target repository root before 'maldrek init'; failing closed under config anti-tamper policy"); dec != nil {
 				return dec, ""

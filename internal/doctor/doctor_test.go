@@ -5325,3 +5325,43 @@ func TestDoctorLegacyMigrationGitignoreGitattributesAndDocAudit(t *testing.T) {
 		t.Fatalf("expected PASS for Maldrek kit source repo, got %+v", kitRes)
 	}
 }
+
+func TestCheckDiskSpaceWithEnvTildePath(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	envHome := filepath.Join(tmp, "doctor-env-home-sentinel")
+	target := filepath.Join(envHome, "disk-check")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.DefaultConfigForProfile("light")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Hygiene.MinFreeDiskGB = 5
+	cfg.Hygiene.DiskCheckPath = "~/disk-check"
+
+	var seenPath string
+	diskFn := func(p string) (float64, error) {
+		seenPath = p
+		return 20.0, nil
+	}
+	res := CheckDiskSpaceWithEnv(repo, cfg, nil, diskFn, map[string]string{"HOME": envHome}, "linux")
+	if res.Status != checks.StatusPass {
+		t.Fatalf("expected PASS with envHome expansion, got %+v", res)
+	}
+	if !strings.HasPrefix(seenPath, envHome) {
+		t.Fatalf("CheckDiskSpaceWithEnv passed path %q to diskFn, want under %q", seenPath, envHome)
+	}
+
+	// Empty non-nil env fails closed instead of consulting host HOME.
+	failRes := CheckDiskSpaceWithEnv(repo, cfg, nil, diskFn, map[string]string{}, "linux")
+	if failRes.Status != checks.StatusFail {
+		t.Fatalf("expected FAIL when explicit env omits HOME, got %+v", failRes)
+	}
+}

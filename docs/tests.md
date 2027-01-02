@@ -301,6 +301,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestWriteUserConfigCreatesOwnerOnlyParentDir`: Verifies `WriteUserConfig` creates missing parent directories with owner-only permissions and writes the user config file with owner-only permissions on POSIX platforms.
 - `TestResolveOptionsEnvHermeticHomeAndTildeExpansion`: Verifies `ExpandUserWithEnv` and `ResolveOptionalHomeDirWithEnv` expand leading tildes across POSIX and Windows environment variables, mask ambient XDG paths when a custom `HomeDir` differs from the environment home, and continue honoring explicit XDG overrides when `HomeDir` matches or `HOME` is omitted.
 - `TestLookupEnvHome`: Verifies `config.LookupEnvHome` handles nil and empty env maps, trims whitespace, prioritizes `USERPROFILE` over `HOME` and `HOMEDRIVE+HOMEPATH` on Windows, falls back cleanly when values are blank or incomplete, and defaults an empty platform to `runtime.GOOS`.
+- `TestFindRepoRootWithEnv`: Verifies `FindRepoRootWithEnv` expands leading tilde paths using explicit POSIX `HOME` and Windows `USERPROFILE` environments, stops upward traversal at a `.git` boundary before parent config files, and fails closed when an explicit non-nil environment omits home variables.
 
 ### internal/config/jsonschema_test.go
 
@@ -386,6 +387,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestDoctorScaffoldCIDriftLegacyWorkflow`: Verifies `checkScaffoldCIDrift` detects a legacy scaffolded CI workflow and emits a warning referencing the workflow path and `maldrek sync`.
 - `TestDoctorLegacyMigrationDeduplicationManualCIAndRenamedTOMLs`: Verifies `legacy_migration` isolates custom legacy CI workflows in the manual-migration bucket, deduplicates hook paths reported by both disk scan and `LegacyHooksChecker`, detects legacy headers in renamed TOMLs, standardized Antigravity `AGENTS.md` legacy markers, and legacy tokens inside `.cursor/rules/maldrek.mdc` managed blocks, and flags unmanaged `stewardkit` prose outside canonical `.cursor/rules/maldrek.mdc` managed blocks under `legacy doc/nit/rule audit required` without double-reporting a `legacy managed block` warning.
 - `TestDoctorLegacyMigrationGitignoreGitattributesAndDocAudit`: Verifies `legacy_migration` flags stale `.stewardkit.local.toml` `.gitignore` entries, legacy `.gitattributes` comments, and unmanaged legacy prose references across Project Mode docs, nits, findings, README, and rule files while skipping `CHANGELOG.md` and `archive/` directories, returns passing status after cleanup, and skips self-doc scanning in the Maldrek kit source repository.
+- `TestCheckDiskSpaceWithEnvTildePath`: Verifies `CheckDiskSpaceWithEnv` expands a tilde `hygiene.disk_check_path` strictly against explicit `env` and returns a failure result when explicit `env` omits home variables.
 
 ### internal/findings/findings_test.go
 
@@ -414,6 +416,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestRecordFindingRealCasesOnly`: Verifies `RecordFinding` under `bar.real_cases_only` enforces provenance before prefix insertion (including dry runs), rejects mutually exclusive or placeholder inputs, exempts safety/security and explicit guard-invariant rows, preserves existing row `Bar` values on updates, allows `Dropped` rows without provenance, appends suffixes idempotently, redacts secrets, and stays inactive outside Project Mode or when disabled.
 - `TestFindingsHygieneRealCasesOnly`: Verifies `ListFindings` populates non-nil `MissingRealCaseProvenance` before status filtering while skipping `Dropped` and completed-branch rows and exempting guards, `CheckFindingsHygiene` honors `workflow.findings_hygiene_mode`, and `CompleteBranch` requires `--force` to override missing provenance.
 - `TestFindingsMutationsPreserveMalformedTableRows`: Verifies `RecordFinding`, `DropFinding`, `CompleteBranch` (with `--clear-active`), and `ArchiveFindings` preserve unparseable and malformed rows in overview, active, and completed findings tables verbatim.
+- `TestFindingsOperationsHonorEnvTildeRepoRoot`: Verifies `RecordFinding`, `ListFindings`, and `CheckFindingsHygiene` expand tilde repo roots strictly against injected `Env`, and `ListFindings` fails closed when explicit `Env` omits home variables.
 
 ### internal/fsutil/fsutil_test.go
 
@@ -617,6 +620,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestEvaluateGuardPreV3RepoSpecialistGateDDowngrade`: Verifies `EvaluateGuard` downgrades Gate D drift (`missing_hard_blocker`, adversarial framing, and hardcoded vendor model references) on pre-current-major repo specialists to an allow decision with a migration advisory while still denying Gate E, Gate A, and current-major Gate D violations.
 - `TestHooksTriStateGuardsBranchApprovalAndZeroHaltStandard`: Verifies tri-state (`off`, `advisory`, `enforce`) behavior for `hygiene.config_anti_tamper` (including non-git Global Mode advisories), `workflow.lead_delegation_mode`, and `specialists.architect_provenance`, confirms non-burning branch-scoped protected-file approval across repeated guard calls and native `pre-commit`, and verifies unconditional safety rails (`force_push`, `.git` writes, hook bypass flags, `core.hooksPath`, `shell_parse_limit`, and `active_freeze`) deny across all profiles.
 - `TestGuardAuditCommandClassification`: Verifies `hooks guard` classifies `maldrek audit` as Lead-allowed and freeze-safe for external state while gating `--out` targets that resolve inside the repository.
+- `TestHooksTildeRepoAndSkillPathsHonorInjectedEnv`: Verifies `InstallGitHooks` and `StatusGitHooks` expand tilde repo roots and `core.hooksPath` against injected `Env`, `RunGitHook` and `InstallHarnessHooks` honor injected `Env`, `EvaluateGuard` handles `PreToolUse` and `PostToolUse` tilde paths and fails closed when explicit `Env` omits home variables, `expandSkillTildePath` and `isSpecialistAuthorSkillPath` honor explicit `Env`, and `CheckCompaction` expands tilde repo paths against `Env`.
 
 ### internal/hooks/guard_workflow_test.go
 
@@ -816,6 +820,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestLintNitsFindingsHygieneModeSovereignty`: Verifies `nits.LintNits` honors configured `workflow.findings_hygiene_mode` across off, advisory Warning downgrade (unless strict), and enforce modes independent of profile name.
 - `TestDetectCurrentGitBranchPureFSFastPaths`: Verifies `DetectCurrentGitBranch` returns empty immediately on cancelled contexts, resolves non-git directories, normal and unborn `HEAD` symrefs, linked worktrees, and detached OIDs without spawning git subprocesses, and falls back to git for reftable stubs and `GIT_DIR` overrides.
 - `TestNitsGlobalModeSkipGitContextEmptyPATH`: Verifies `AddNit`, `ListNits`, and `LintNits` succeed in Global chat mode with an empty `PATH` without spawning git, and `ResolveNit` and `ArchiveNits` return the expected chat-mode errors instead of git errors.
+- `TestResolveExistingRepoRootWithEnvAndNitsEnvTilde`: Verifies `ResolveExistingRepoRootWithEnv` expands tilde repo roots against explicit `env` and fails closed when explicit `env` omits home variables, and verifies `AddNit`, `ListNits`, `LintNits`, and `ResolveNit` expand tilde repo roots strictly against injected `Env`.
 
 ### internal/perfspecs/specs_test.go
 
@@ -969,6 +974,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestStripManagedBlockFailClosedLegacyMarkers`: Verifies `stripManagedBlockFailClosed` strips well-formed legacy managed blocks while preserving surrounding rules and returns input unchanged when markers are malformed or unclosed.
 - `TestStructuralStackManifestHashInvariants`: Verifies canonical structural stack manifest hashing preserves identical fingerprints across routine version bumps, comments, reordering, and line-ending changes, invalidates on structural dependency, script, runtime, and manifest changes, tracks uncapped dependencies and scripts beyond display caps, normalizes Gradle coordinates and Docker image references for hashing, falls back to normalized raw bytes on malformed or unrecognized manifests, and resists framing collisions.
 - `TestResolveTailorCacheBaseForStoreTildeAndMalformedHomeUnderEnv`: Verifies `resolveTailorCacheBaseForStore` expands tilde `CacheDirOverride` paths against `opts.Env` and fails closed on `~<user>` expansions, NUL bytes, and tilde homes with empty env home before consulting `customHome` or ambient XDG cache variables.
+- `TestSkillsTildePathsAndCacheIDHonorInjectedEnv`: Verifies `InspectRepoContext` expands tilde repo paths against `TailorContextOptions.Env` and fails closed on empty explicit `Env`, `WriteTailoredSkill` expands cache repo IDs against `Env`, `ValidateTailoredSkillFile` expands tilde skill paths against `Env`, `PromoteTailoredSkill` normalizes `opts.Env` when `opts.Store.Env` is nil, and `ValidateTailoredStoreBatch`, `SyncRepoSpecialistsMetadata`, and `DiscoverSkills` honor injected `Env`.
 
 ### internal/skills/tailor_unix_test.go
 

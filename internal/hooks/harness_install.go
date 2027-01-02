@@ -504,8 +504,8 @@ func resolveHomeBaseForOptions(opts HarnessHookOptions) (rawHome, resolvedHome s
 	return cleaned, cleaned, nil
 }
 
-func resolveRepoBaseForOptions(repoRoot string) (rawRepo, resolvedRepo string, err error) {
-	expandedRepo, err := config.ExpandUser(repoRoot)
+func resolveRepoBaseForOptions(repoRoot string, env map[string]string, platform string) (rawRepo, resolvedRepo string, err error) {
+	expandedRepo, err := config.ExpandUserWithEnv(repoRoot, env, platform)
 	if err != nil {
 		return "", "", wrapHooksError(err, "unable to expand repository root: %s", prescreens.RedactSecretsInText(err.Error()))
 	}
@@ -528,7 +528,7 @@ func resolveHarnessSettingsBase(repoRoot string, opts HarnessHookOptions) (baseD
 		}
 		return resolvedHome, 0o700, 0o600, nil
 	}
-	_, resolvedRepo, rerr := resolveRepoBaseForOptions(repoRoot)
+	_, resolvedRepo, rerr := resolveRepoBaseForOptions(repoRoot, opts.Env, opts.Platform)
 	if rerr != nil {
 		return "", 0, 0, rerr
 	}

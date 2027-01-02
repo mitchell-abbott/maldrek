@@ -486,6 +486,12 @@ func (a *App) newHooksGuardCommand() *cobra.Command {
 			fallbackRepoDir := ""
 			if trimmedRepo == "" {
 				fallbackRepoDir = "."
+			} else {
+				expandedRepo, eerr := config.ExpandUserWithEnv(trimmedRepo, a.envMap(), "")
+				if eerr != nil {
+					return a.emitError("hooks guard", eerr, common.asJSON)
+				}
+				repo = expandedRepo
 			}
 
 			res, err := hooks.EvaluateGuard(cmd.Context(), repo, rawStdin, hooks.GuardOptions{
@@ -891,14 +897,24 @@ func (a *App) newHooksCheckCompactionCommand() *cobra.Command {
 				return a.emitError("hooks check-compaction", err, common.asJSON)
 			}
 
+			wireMode := normFormat == hooks.HookFormatAntigravity || (normFormat == "" && !common.asJSON)
+
 			trimmedRepo := strings.TrimSpace(repoArg)
 			repo := trimmedRepo
 			fallbackRepoDir := ""
 			if trimmedRepo == "" {
 				fallbackRepoDir = "."
+			} else {
+				expandedRepo, eerr := config.ExpandUserWithEnv(trimmedRepo, a.envMap(), "")
+				if eerr != nil {
+					if wireMode {
+						_, _ = a.Stdout.Write([]byte("{}\n"))
+						return nil
+					}
+					return a.emitError("hooks check-compaction", eerr, common.asJSON)
+				}
+				repo = expandedRepo
 			}
-
-			wireMode := normFormat == hooks.HookFormatAntigravity || (normFormat == "" && !common.asJSON)
 
 			res, err := hooks.CheckCompaction(cmd.Context(), repo, rawStdin, hooks.CompactionCheckOptions{
 				Format:          normFormat,
@@ -1037,9 +1053,9 @@ func resolveHarnessCommandRepo(cmd *cobra.Command, args []string, repoFlag strin
 		if eerr != nil {
 			return "", eerr
 		}
-		return config.FindRepoRoot(expandedRepo)
+		return config.FindRepoRootWithEnv(expandedRepo, env, "")
 	}
-	if found, ferr := config.FindRepoRoot("."); ferr == nil {
+	if found, ferr := config.FindRepoRootWithEnv(".", env, ""); ferr == nil {
 		return found, nil
 	}
 	return "", nil
@@ -1233,7 +1249,7 @@ func (a *App) newHooksAllowOnceCommand() *cobra.Command {
 			}
 			rows = append(rows, [3]string{"INFO", "repo", sanitizeTerminalPath(prescreens.RedactSecretsInText(displayRepo))})
 			hasProjectConfig := false
-			if projectRoot, rerr := config.FindRepoRoot(displayRepo); rerr == nil && projectRoot != "" {
+			if projectRoot, rerr := config.FindRepoRootWithEnv(displayRepo, a.envMap(), ""); rerr == nil && projectRoot != "" {
 				if _, serr := os.Stat(filepath.Join(projectRoot, config.ConfigFilename)); serr == nil {
 					hasProjectConfig = true
 				} else if _, lerr := os.Stat(filepath.Join(projectRoot, config.LegacyConfigFilename)); lerr == nil {

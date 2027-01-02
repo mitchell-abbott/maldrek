@@ -268,7 +268,7 @@ func resolveGitRepoRootPureFS(dir string, env map[string]string) string {
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return ""
 	}
-	if root, err := config.FindRepoRoot(dir); err == nil && root != "" {
+	if root, err := config.FindRepoRootWithEnv(dir, env, ""); err == nil && root != "" {
 		if dirs := gitutil.ResolveGitControlDirsPureFS(root); dirs.GitRoot != "" {
 			return dirs.GitRoot
 		}
@@ -304,7 +304,7 @@ func resolveProjectModeRootPureFS(dir string, env map[string]string) string {
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return ""
 	}
-	root, err := config.FindRepoRoot(dir)
+	root, err := config.FindRepoRootWithEnv(dir, env, "")
 	if err != nil || root == "" {
 		return ""
 	}
@@ -853,7 +853,7 @@ func (a *App) resolveRepoRoot(args []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return config.FindRepoRoot(expandedRepo)
+	return config.FindRepoRootWithEnv(expandedRepo, a.envMap(), "")
 }
 
 func (a *App) resolveRepoArgAndHome(args []string, homeFlag string) (repoArg, homeDir string, err error) {
@@ -878,7 +878,7 @@ func (a *App) resolveHomeAndRepoFromArg(repoArg, homeFlag string) (homeDir, repo
 	if err != nil {
 		return "", "", err
 	}
-	repo, err = config.FindRepoRoot(expandedRepo)
+	repo, err = config.FindRepoRootWithEnv(expandedRepo, a.envMap(), "")
 	if err != nil {
 		return "", "", err
 	}
