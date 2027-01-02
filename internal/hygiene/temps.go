@@ -58,37 +58,22 @@ func normalizeCandidatePath(raw string) string {
 	return filepath.Clean(abs)
 }
 
-func resolvePreferredTildeHome(opts CleanOptions) string {
-	if h := strings.TrimSpace(opts.HomeDir); h != "" {
-		return h
-	}
-	if opts.Env != nil {
-		if h := strings.TrimSpace(opts.Env["HOME"]); h != "" {
-			return h
-		}
-		if h := strings.TrimSpace(opts.Env["USERPROFILE"]); h != "" {
-			return h
-		}
-		if drive, path := strings.TrimSpace(opts.Env["HOMEDRIVE"]), strings.TrimSpace(opts.Env["HOMEPATH"]); drive != "" && path != "" {
-			return drive + path
-		}
-	}
-	if h, err := os.UserHomeDir(); err == nil && strings.TrimSpace(h) != "" {
-		return strings.TrimSpace(h)
-	}
-	return ""
-}
-
 func expandTempPathUser(raw string, opts CleanOptions) (string, error) {
-	if raw == "~" || strings.HasPrefix(raw, "~/") || strings.HasPrefix(raw, `~\`) {
-		if home := resolvePreferredTildeHome(opts); home != "" {
-			if raw == "~" {
-				return home, nil
-			}
-			return filepath.Join(home, raw[2:]), nil
-		}
+	if raw != "~" && !strings.HasPrefix(raw, "~/") && !strings.HasPrefix(raw, `~\`) {
+		return raw, nil
 	}
-	return config.ExpandUser(raw)
+	if h := strings.TrimSpace(opts.HomeDir); h != "" {
+		expandedHome, err := config.ExpandUserWithEnv(h, opts.Env, opts.Platform)
+		if err != nil {
+			return "", err
+		}
+		if raw == "~" {
+			return expandedHome, nil
+		}
+		rest := strings.TrimLeft(raw[2:], `/\`)
+		return filepath.Join(expandedHome, filepath.FromSlash(strings.ReplaceAll(rest, `\`, "/"))), nil
+	}
+	return config.ExpandUserWithEnv(raw, opts.Env, opts.Platform)
 }
 
 func appendUniquePath(dst []string, seen map[string]bool, p string) []string {

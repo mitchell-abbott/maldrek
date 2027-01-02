@@ -71,6 +71,7 @@ type BaselineOptions struct {
 	HomeDir               string
 	SkillsHome            string
 	Env                   map[string]string
+	Platform              string
 	DiskUsageFn           doctor.DiskUsageFunc
 	CacheDirOverride      string
 	Now                   *time.Time
@@ -648,6 +649,7 @@ func resolveBaselineGitAndChecks(
 			opts.AckNonConvergence,
 			resolvedHome,
 			opts.Env,
+			opts.Platform,
 			diffBase,
 			opts.DiskUsageFn,
 			true,
@@ -902,6 +904,7 @@ func enrichBaselineChunksAndAudits(
 				Now:              opts.Now,
 				HomeDir:          skillsHome,
 				Env:              opts.Env,
+				Platform:         opts.Platform,
 				Cache:            routingCache,
 			})
 			if merr != nil {
@@ -996,6 +999,7 @@ func runBaselineSimplifyPhase(
 			baseForBrief,
 			skillsHome,
 			opts.Env,
+			opts.Platform,
 			opts.CacheDirOverride,
 			opts.Now,
 			routingCache,
@@ -1044,17 +1048,17 @@ func PrepareBaselineSweep(ctx context.Context, repoRoot string, opts BaselineOpt
 
 	includeSkills := opts.IncludeSkills == nil || *opts.IncludeSkills
 
-	resolvedHome, skillsHome, err := resolveSweepHomeDirs(opts.HomeDir, opts.SkillsHome, opts.Env)
+	resolvedHome, skillsHome, err := resolveSweepHomeDirs(opts.HomeDir, opts.SkillsHome, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
 
-	rootPre, err := resolveSweepRepoRoot(repoRoot)
+	rootPre, err := resolveSweepRepoRoot(repoRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
 
-	cfg, err := loadSweepConfig(ctx, rootPre, resolvedHome, opts.Env)
+	cfg, err := loadSweepConfig(ctx, rootPre, resolvedHome, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
@@ -1077,7 +1081,7 @@ func PrepareBaselineSweep(ctx context.Context, repoRoot string, opts BaselineOpt
 		effectiveBase = *validatedBaseRef
 	}
 
-	root, gitToplevel, repoSubpath, scope, caseInsensitive, err := resolveRepoAndGitRoot(ctx, rootPre)
+	root, gitToplevel, repoSubpath, scope, caseInsensitive, err := resolveRepoAndGitRoot(ctx, rootPre, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
@@ -1097,7 +1101,7 @@ func PrepareBaselineSweep(ctx context.Context, repoRoot string, opts BaselineOpt
 		liveCtx   *skills.RepoContextPacket
 	)
 	if includeSkills {
-		liveCtx, err = skills.InspectRepoContext(ctx, root, cfg, skills.TailorContextOptions{Env: opts.Env})
+		liveCtx, err = skills.InspectRepoContext(ctx, root, cfg, skills.TailorContextOptions{Env: opts.Env, Platform: opts.Platform})
 		if err != nil {
 			return nil, err
 		}
@@ -1107,6 +1111,7 @@ func PrepareBaselineSweep(ctx context.Context, repoRoot string, opts BaselineOpt
 			HomeDir:        skillsHome,
 			IncludeManaged: false,
 			Env:            opts.Env,
+			Platform:       opts.Platform,
 		})
 		if err != nil {
 			return nil, err
@@ -1160,7 +1165,7 @@ func PrepareBaselineSweep(ctx context.Context, repoRoot string, opts BaselineOpt
 
 	var bundlePath *string
 	if opts.OutPath != nil {
-		written, werr := writeBundleSafely(*opts.OutPath, root, bundleMarkdown, opts.Env)
+		written, werr := writeBundleSafely(*opts.OutPath, root, bundleMarkdown, opts.Env, opts.Platform)
 		if werr != nil {
 			return nil, werr
 		}

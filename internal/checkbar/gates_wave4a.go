@@ -1081,7 +1081,7 @@ func CheckGlobalZeroFootprint(
 	if trimmed := strings.TrimSpace(baseRef); trimmed != "" {
 		basePtr = &trimmed
 	}
-	_, resolvedRoot, gitCache, err := prepareGitBarGateWithOptions(ctx, repoRoot, cfg, basePtr, stagedOnly)
+	_, resolvedRoot, gitCache, err := prepareGitBarGateWithOptions(ctx, repoRoot, cfg, basePtr, stagedOnly, nil, "")
 	if err != nil {
 		return checks.CheckResult{
 			Name:   "global_zero_footprint",
@@ -1115,7 +1115,7 @@ func runGateWithResolvedGit(
 			return *skip
 		}
 	}
-	ctx, resolvedRoot, gitCache, err := prepareResolvedGitBarGate(ctx, root, cfg, gitIn, false)
+	ctx, resolvedRoot, gitCache, err := prepareResolvedGitBarGate(ctx, root, cfg, gitIn, false, nil, "")
 	if err != nil {
 		return checks.CheckResult{Name: gateName, Status: checks.StatusFail, Detail: prescreens.RedactSecretsInText(err.Error())}
 	}
@@ -1237,7 +1237,7 @@ func resolveContainedIntentTarget(repoRoot, rawIntent string) (resolvedRoot, con
 	if err != nil {
 		return "", "", err
 	}
-	contained, err = resolveContainedRepoPath(resolvedRoot, rawIntent)
+	contained, err = resolveContainedRepoPath(resolvedRoot, rawIntent, nil, "")
 	if err != nil {
 		return "", "", err
 	}
@@ -1503,7 +1503,7 @@ func ScanDiffMarkdownForFigures(
 	if trimmed := strings.TrimSpace(baseRef); trimmed != "" {
 		basePtr = &trimmed
 	}
-	ctx, resolvedRoot, gitCache, err := prepareGitBarGateWithOptions(ctx, repoRoot, cfg, basePtr, stagedOnly)
+	ctx, resolvedRoot, gitCache, err := prepareGitBarGateWithOptions(ctx, repoRoot, cfg, basePtr, stagedOnly, nil, "")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1522,13 +1522,13 @@ func CheckNoTestFiguresGateWithResolvedGit(
 	return runGateWithResolvedGit(ctx, root, cfg, "no_test_figures_in_docs", func(c *config.Config) *checks.CheckResult {
 		if c.Mode != config.ModeProject || !c.Bar.NoTestFiguresInDocs {
 			var parseErrors []string
-			res, _ := checkNoTestFiguresGate(ctx, root, c, nil, &parseErrors)
+			res, _ := checkNoTestFiguresGate(ctx, root, c, nil, &parseErrors, nil, "")
 			return &res
 		}
 		return nil
 	}, gitIn, func(c context.Context, resolvedRoot string, gitCache *gitContextCache) checks.CheckResult {
 		var parseErrors []string
-		res, _ := checkNoTestFiguresGate(c, resolvedRoot, cfg, gitCache, &parseErrors)
+		res, _ := checkNoTestFiguresGate(c, resolvedRoot, cfg, gitCache, &parseErrors, nil, "")
 		return res
 	})
 }
@@ -2280,7 +2280,7 @@ func CheckRealCasesOnlyProvenance(
 	if trimmed := strings.TrimSpace(baseRef); trimmed != "" {
 		basePtr = &trimmed
 	}
-	ctx, resolvedRoot, gitCache, err := prepareGitBarGateWithOptions(ctx, repoRoot, cfg, basePtr, stagedOnly)
+	ctx, resolvedRoot, gitCache, err := prepareGitBarGateWithOptions(ctx, repoRoot, cfg, basePtr, stagedOnly, nil, "")
 	if err != nil {
 		return checks.CheckResult{
 			Name:   "real_cases_only",
@@ -2749,7 +2749,7 @@ func CheckArchGuardrailBarGates(
 	allowProtected bool,
 	baseRef *string,
 ) (blockedNewCheck checks.CheckResult, err error) {
-	ctx, resolvedRoot, gitCache, err := prepareGitBarGate(ctx, root, cfg, baseRef)
+	ctx, resolvedRoot, gitCache, err := prepareGitBarGate(ctx, root, cfg, baseRef, nil, "")
 	if err != nil {
 		return checks.CheckResult{}, err
 	}
@@ -2767,7 +2767,7 @@ func CheckArchGuardrailBarGatesWithResolvedGit(
 	allowProtected bool,
 	gitIn ResolvedGitInput,
 ) (blockedNewCheck checks.CheckResult, err error) {
-	ctx, resolvedRoot, gitCache, err := prepareResolvedGitBarGate(ctx, root, cfg, gitIn, false)
+	ctx, resolvedRoot, gitCache, err := prepareResolvedGitBarGate(ctx, root, cfg, gitIn, false, nil, "")
 	if err != nil {
 		return checks.CheckResult{}, err
 	}

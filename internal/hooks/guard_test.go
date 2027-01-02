@@ -6926,7 +6926,8 @@ func TestHooksTildeRepoAndSkillPathsHonorInjectedEnv(t *testing.T) {
 		"XDG_STATE_HOME":  filepath.Join(resolvedEnvHome, ".local", "state"),
 	}
 	testutil.CloneGitRepo(t, repo, "main")
-	if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte(minimalProjectTOML), 0o644); err != nil {
+	enforcedTOML := strings.Replace(minimalProjectTOML, "protected_files = [\"docs/intent.md\"]", "protected_files = [\"docs/intent.md\"]\nprotected_files_mode = \"enforce\"", 1)
+	if err := os.WriteFile(filepath.Join(repo, config.ConfigFilename), []byte(enforcedTOML), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	testutil.RunGit(t, repo, "add", ".")
@@ -6956,12 +6957,16 @@ func TestHooksTildeRepoAndSkillPathsHonorInjectedEnv(t *testing.T) {
 		t.Fatalf("StatusGitHooks.HooksDir = %q, want under %q", statusRes.HooksDir, resolvedEnvHome)
 	}
 
-	// RunGitHook honors opts.Env for ~/repo expansion.
-	if _, err := RunGitHook(ctx, "~/repo", "pre-commit", nil, nil, GitHookOptions{Env: env}); err != nil {
-		// Hook execution may fail bar checks in minimal fixture; verify error is not a tilde expansion failure.
-		if strings.Contains(err.Error(), "no such file") && strings.Contains(err.Error(), "~/repo") {
-			t.Fatalf("RunGitHook failed to expand ~/repo via opts.Env: %v", err)
-		}
+	// RunGitHook honors opts.Env for ~/repo expansion and fails closed on empty explicit Env.
+	runRes, err := RunGitHook(ctx, "~/repo", "pre-commit", nil, nil, GitHookOptions{Env: env})
+	if err != nil || runRes == nil || !runRes.OK {
+		t.Fatalf("RunGitHook(~/repo, env) = (%+v, %v), want non-nil OK", runRes, err)
+	}
+	if _, err := RunGitHook(ctx, "~/repo", "pre-commit", nil, nil, GitHookOptions{
+		Env:      map[string]string{},
+		Platform: "linux",
+	}); err == nil {
+		t.Fatal("expected RunGitHook to fail closed when explicit env omits HOME")
 	}
 
 	// InstallHarnessHooks expands ~/repo against opts.Env.
@@ -6977,11 +6982,12 @@ func TestHooksTildeRepoAndSkillPathsHonorInjectedEnv(t *testing.T) {
 		t.Fatalf("InstallHarnessHooks.SettingsPath = %q, want under %q", harnessRes.SettingsPath, resolvedEnvHome)
 	}
 
-	// EvaluateGuard (PreToolUse + PostToolUse + ~/.../SKILL.md binding) expands strictly against opts.Env.
+	// EvaluateGuard PreToolUse enforces protected_files on ~/repo/docs/intent.md.
 	guardInput, err := prescreens.MarshalJSONNoEscape(GuardInput{
 		Cwd:       "~/repo",
-		ToolName:  "Read",
-		ToolInput: map[string]any{"file_path": "~/repo/README.md"},
+		ToolName:  "Write",
+		AgentType: "backend",
+		ToolInput: map[string]any{"file_path": "~/repo/docs/intent.md"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -6990,28 +6996,49 @@ func TestHooksTildeRepoAndSkillPathsHonorInjectedEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EvaluateGuard PreToolUse error: %v", err)
 	}
-	if decPre.Decision != GuardDecisionAllow {
-		t.Fatalf("EvaluateGuard PreToolUse = %+v, want allow", decPre)
+	if decPre.Decision != GuardDecisionDeny || decPre.Rule != "protected_files" {
+		t.Fatalf("EvaluateGuard PreToolUse = %+v, want deny (protected_files)", decPre)
 	}
 
+	// EvaluateGuard PostToolUse surfaces no_test_figures_in_docs warning on ~/repo/docs/tests.md.
+	docsDir := filepath.Join(repo, "docs")
+	if err := os.MkdirAll(docsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docsDir, "tests.md"), []byte("# Tests\n\n42 tests passing\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	postInput, err := prescreens.MarshalJSONNoEscape(GuardInput{
 		HookEventName: "PostToolUse",
 		Cwd:           "~/repo",
 		ToolName:      "Write",
-		ToolInput:     map[string]any{"file_path": "~/repo/main.go"},
+		ToolInput:     map[string]any{"file_path": "~/repo/docs/tests.md"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := EvaluateGuard(ctx, "~/repo", postInput, GuardOptions{Env: env}); err != nil {
+	decPost, err := EvaluateGuard(ctx, "~/repo", postInput, GuardOptions{Env: env})
+	if err != nil {
 		t.Fatalf("EvaluateGuard PostToolUse error: %v", err)
 	}
-
-	// Subagent skill binding tilde path expands against opts.Env.
-	if expanded, ok := expandSkillTildePath("~/.gemini/skills/demo/SKILL.md", envHome, env, "linux"); !ok || !strings.HasPrefix(expanded, envHome) {
-		t.Fatalf("expandSkillTildePath = (%q, %v), want prefix %q", expanded, ok, envHome)
+	if decPost == nil || !strings.Contains(decPost.AdditionalContext, "no_test_figures_in_docs") {
+		t.Fatalf("EvaluateGuard PostToolUse = %+v, want AdditionalContext containing no_test_figures_in_docs", decPost)
 	}
-	if isSpecialistAuthorSkillPath("~/repo/.maldrek/specialists/demo/SKILL.md", "", map[string]string{}, "linux") {
+
+	// Subagent skill binding tilde path expands strictly against opts.Env (empty homeDir).
+	expanded, ok := expandSkillTildePath("~/.gemini/skills/demo/SKILL.md", "", env, "linux")
+	wantExpanded := filepath.Join(resolvedEnvHome, ".gemini", "skills", "demo", "SKILL.md")
+	if !ok || expanded != wantExpanded {
+		t.Fatalf("expandSkillTildePath = (%q, %v), want (%q, true)", expanded, ok, wantExpanded)
+	}
+	if _, ok := expandSkillTildePath("~/.gemini/skills/demo/SKILL.md", "", map[string]string{}, "linux"); ok {
+		t.Fatal("expected expandSkillTildePath to return false when explicit env omits HOME")
+	}
+
+	if !isSpecialistAuthorSkillPath("~/repo/.maldrek/specialists/specialist-author/SKILL.md", "", env, "linux") {
+		t.Fatal("expected isSpecialistAuthorSkillPath to return true for ~/repo specialist-author skill under injected env")
+	}
+	if isSpecialistAuthorSkillPath("~/repo/.maldrek/specialists/specialist-author/SKILL.md", "", map[string]string{}, "linux") {
 		t.Fatal("expected isSpecialistAuthorSkillPath to return false when explicit env omits HOME")
 	}
 

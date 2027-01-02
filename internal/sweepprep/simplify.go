@@ -120,6 +120,7 @@ func routeSimplifySpecialists(
 	baseRef *string,
 	skillsHome string,
 	env map[string]string,
+	platform string,
 	cacheDirOverride string,
 	now *time.Time,
 	cache *skills.RoutingCache,
@@ -148,6 +149,7 @@ func routeSimplifySpecialists(
 		Now:                now,
 		HomeDir:            skillsHome,
 		Env:                env,
+		Platform:           platform,
 		Cache:              cache,
 	})
 	if err != nil {
@@ -173,17 +175,17 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 	}
 	includeSkills := opts.IncludeSkills == nil || *opts.IncludeSkills
 
-	resolvedHome, skillsHome, err := resolveSweepHomeDirs(opts.HomeDir, opts.SkillsHome, opts.Env)
+	resolvedHome, skillsHome, err := resolveSweepHomeDirs(opts.HomeDir, opts.SkillsHome, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
 
-	rootPre, err := resolveSweepRepoRoot(repoRoot)
+	rootPre, err := resolveSweepRepoRoot(repoRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
 
-	cfg, err := loadSweepConfig(ctx, rootPre, resolvedHome, opts.Env)
+	cfg, err := loadSweepConfig(ctx, rootPre, resolvedHome, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +208,7 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 		effectiveBase = *validatedBaseRef
 	}
 
-	root, gitToplevel, repoSubpath, scope, caseInsensitive, err := resolveRepoAndGitRoot(ctx, rootPre)
+	root, gitToplevel, repoSubpath, scope, caseInsensitive, err := resolveRepoAndGitRoot(ctx, rootPre, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
@@ -287,6 +289,7 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 			opts.AckNonConvergence,
 			resolvedHome,
 			opts.Env,
+			opts.Platform,
 			"",
 			opts.DiskUsageFn,
 			true, // Scoped read-only analysis is valid on any branch (like baseline)
@@ -326,7 +329,7 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 		liveCtx           *skills.RepoContextPacket
 	)
 	if includeSkills {
-		liveCtx, err = skills.InspectRepoContext(ctx, root, cfg, skills.TailorContextOptions{Env: opts.Env})
+		liveCtx, err = skills.InspectRepoContext(ctx, root, cfg, skills.TailorContextOptions{Env: opts.Env, Platform: opts.Platform})
 		if err != nil {
 			return nil, err
 		}
@@ -336,6 +339,7 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 			HomeDir:        skillsHome,
 			IncludeManaged: false,
 			Env:            opts.Env,
+			Platform:       opts.Platform,
 		})
 		if serr != nil {
 			return nil, serr
@@ -357,6 +361,7 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 			baseForBrief,
 			skillsHome,
 			opts.Env,
+			opts.Platform,
 			opts.CacheDirOverride,
 			opts.Now,
 			nil,
@@ -389,7 +394,7 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 
 	var bundlePath *string
 	if opts.OutPath != nil {
-		written, werr := writeBundleSafely(*opts.OutPath, root, bundleMarkdown, opts.Env)
+		written, werr := writeBundleSafely(*opts.OutPath, root, bundleMarkdown, opts.Env, opts.Platform)
 		if werr != nil {
 			return nil, werr
 		}

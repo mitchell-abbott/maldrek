@@ -37,8 +37,8 @@ func resolveConfig(ctx context.Context, repoRoot string, opts CleanOptions) (*co
 	return cfg, nil
 }
 
-func normalizeRepoRootForMode(repoRoot, mode string) (resolvedRepo, storeRepo string, err error) {
-	expanded, err := config.ExpandUser(strings.TrimSpace(repoRoot))
+func normalizeRepoRootForMode(repoRoot, mode string, env map[string]string, platform string) (resolvedRepo, storeRepo string, err error) {
+	expanded, err := config.ExpandUserWithEnv(strings.TrimSpace(repoRoot), env, platform)
 	if err != nil {
 		return "", "", wrapHygieneError(err, "unable to expand repository root: %s", prescreens.RedactSecretsInText(err.Error()))
 	}
@@ -123,7 +123,7 @@ func Clean(ctx context.Context, repoRoot string, opts CleanOptions) (*CleanResul
 		doAutoTemps = true
 	}
 
-	resolvedRepo, storeRepo, err := normalizeRepoRootForMode(repoRoot, cfg.Mode)
+	resolvedRepo, storeRepo, err := normalizeRepoRootForMode(repoRoot, cfg.Mode, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +232,10 @@ func cleanCacheScope(
 	if !hasEntries {
 		return
 	}
-	pkt, err := skills.InspectRepoContext(ctx, storeRepo, cfg, skills.TailorContextOptions{})
+	pkt, err := skills.InspectRepoContext(ctx, storeRepo, cfg, skills.TailorContextOptions{
+		Env:      cacheOpts.Env,
+		Platform: cacheOpts.Platform,
+	})
 	if err != nil {
 		msg := "unable to compute live tailor fingerprint; skipping cache cleanup: " + prescreens.RedactSecretsInText(err.Error())
 		*warnings = append(*warnings, msg)
@@ -281,7 +284,7 @@ func InspectStateDiskUsage(ctx context.Context, repoRoot string, opts CleanOptio
 		}, nil
 	}
 
-	_, storeRepo, err := normalizeRepoRootForMode(repoRoot, cfg.Mode)
+	_, storeRepo, err := normalizeRepoRootForMode(repoRoot, cfg.Mode, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}

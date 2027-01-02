@@ -1830,3 +1830,84 @@ func TestSyncCheckNonBlockingOnUnmigratedConfigAndPlainSyncMigrates(t *testing.T
 		t.Errorf("migrated .maldrek.toml missing devin:\n%s", text)
 	}
 }
+
+func TestInstallerCanonicalRulesAndFindKitRootHonorInjectedEnv(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	tmp := t.TempDir()
+	envHome := filepath.Join(tmp, "installer-tilde-home-sentinel")
+	repo := filepath.Join(envHome, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resolvedEnvHome, err := filepath.EvalSymlinks(envHome)
+	if err != nil {
+		resolvedEnvHome = envHome
+	}
+	env := map[string]string{
+		"HOME":            resolvedEnvHome,
+		"USERPROFILE":     resolvedEnvHome,
+		"XDG_CONFIG_HOME": filepath.Join(resolvedEnvHome, ".config"),
+		"APPDATA":         filepath.Join(resolvedEnvHome, ".config"),
+		"LOCALAPPDATA":    filepath.Join(resolvedEnvHome, ".local"),
+		"XDG_CACHE_HOME":  filepath.Join(resolvedEnvHome, ".cache"),
+		"XDG_STATE_HOME":  filepath.Join(resolvedEnvHome, ".local", "state"),
+	}
+
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.WriteConfig(repo, cfg, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte("# Rules\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := installer.CheckCanonicalRules(ctx, "~/repo", installer.CanonicalRulesOptions{
+		Env:      env,
+		Platform: "linux",
+	})
+	if err != nil {
+		t.Fatalf("CheckCanonicalRules(~/repo, env) error: %v", err)
+	}
+	if res == nil || res.Status != checks.StatusPass {
+		t.Fatalf("CheckCanonicalRules(~/repo, env) = %+v, want PASS", res)
+	}
+	if _, err := installer.CheckCanonicalRules(ctx, "~/repo", installer.CanonicalRulesOptions{
+		Env:      map[string]string{},
+		Platform: "linux",
+	}); err == nil {
+		t.Fatal("expected CheckCanonicalRules to fail closed on empty explicit Env")
+	}
+
+	// FindKitRoot expands MALDREK_ROOT=~/kit against caller lookupEnv and fails closed when home vars are absent.
+	kitPath := makeFakeKit(t, resolvedEnvHome)
+	kitRel := "~/" + filepath.Base(kitPath)
+	found, err := installer.FindKitRoot("", func(k string) string {
+		switch k {
+		case "MALDREK_ROOT":
+			return kitRel
+		case "HOME":
+			return resolvedEnvHome
+		default:
+			return ""
+		}
+	})
+	if err != nil {
+		t.Fatalf("FindKitRoot with injected lookupEnv error: %v", err)
+	}
+	if found != kitPath {
+		t.Fatalf("FindKitRoot with injected lookupEnv = %q, want %q", found, kitPath)
+	}
+	if missing, missingErr := installer.FindKitRoot("", func(k string) string {
+		if k == "MALDREK_ROOT" {
+			return kitRel
+		}
+		return ""
+	}); missingErr == nil || missing != "" {
+		t.Fatalf("FindKitRoot with lookupEnv omitting HOME = (%q, %v), want (\"\", error)", missing, missingErr)
+	}
+}

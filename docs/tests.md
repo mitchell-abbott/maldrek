@@ -41,6 +41,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestCheckBarBlockedNewGlobs`: Verifies `blocked_new_globs` enforcement across clean repos, negated allowlist entries, modified existing files, untracked files, intent-to-add entries (failing in full mode while passing in staged-only mode), staged-only versus full diffs, committed additions, working-tree deletions (including `CheckCommittedHead` enforcement preventing working-tree deletion from masking committed additions), `--allow-protected` downgrades, `CheckArchGuardrailBarGatesWithResolvedGit`, Global Mode skips, and Excluded Mode fail-closed errors.
 - `TestRunFoldedBarGatesBatchAndRunCheckBarResolvedGit`: Verifies `RunFoldedBarGatesBatch` matches individual folded Bar gates across eager and lazy committed diffs, Project and Global Modes, empty `GitToplevel` and excluded-mode fail-closed behavior, `RunCheckBar` with `ResolvedGit` and `StagedOnly` scoping (ensuring committed protected or blocked paths do not trigger when only unrelated files are staged and `secret_scan` is skipped when requested), and `resolveGitCheckContext` skipping porcelain checks in staged-only mode.
 - `TestCollectTestsDocTargetsSkipsSymlinkSubdirs`: Verifies `collectContainedMarkdownRelFiles` skips symlinked subdirectories inside `docs/` without descending outside the repository root.
+- `TestCheckBarResolveRepoRootAndRunCheckBarHonorInjectedEnv`: Verifies `ResolveRepoRootWithEnv`, `RunCheckBar`, and `RunFoldedBarGatesBatch` expand tilde repo paths and user-config overrides strictly against injected `Env`/`Platform` and fail closed when explicit `Env` omits home variables.
 
 ### internal/checkbar/protected_modes_test.go
 
@@ -353,6 +354,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestDetectMarshalJSONRedactsSecretsWithoutMutation`: Verifies that `detect` report and rule-file JSON marshalers disable HTML escaping, emit non-nil empty arrays, and redact embedded secrets without mutating caller structs.
 - `TestDetectLegacyFallbackAndSkillFilter`: Detects `.stewardkit.local.toml` and legacy managed markers during repo onboarding while skipping reserved `steward-*` and `maldrek-*` bundled skills when counting tailored specialists.
 - `TestDetectErrorRedactsSecretsAndWalkSkipsSymlinkDirs`: Verifies `DetectError.Error` handles nil receivers and redacts embedded secrets, and `DiscoverTestsUniversal` skips symlinked subdirectories without following them outside the repository.
+- `TestDetectRepoOnboardingTildePathsHonorInjectedEnv`: Verifies `DetectRepoOnboarding` expands tilde repo and home paths strictly against injected `Env`/`Platform` and fails closed when explicit `Env` omits home variables.
 
 ### internal/doctor/doctor_test.go
 
@@ -620,7 +622,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestEvaluateGuardPreV3RepoSpecialistGateDDowngrade`: Verifies `EvaluateGuard` downgrades Gate D drift (`missing_hard_blocker`, adversarial framing, and hardcoded vendor model references) on pre-current-major repo specialists to an allow decision with a migration advisory while still denying Gate E, Gate A, and current-major Gate D violations.
 - `TestHooksTriStateGuardsBranchApprovalAndZeroHaltStandard`: Verifies tri-state (`off`, `advisory`, `enforce`) behavior for `hygiene.config_anti_tamper` (including non-git Global Mode advisories), `workflow.lead_delegation_mode`, and `specialists.architect_provenance`, confirms non-burning branch-scoped protected-file approval across repeated guard calls and native `pre-commit`, and verifies unconditional safety rails (`force_push`, `.git` writes, hook bypass flags, `core.hooksPath`, `shell_parse_limit`, and `active_freeze`) deny across all profiles.
 - `TestGuardAuditCommandClassification`: Verifies `hooks guard` classifies `maldrek audit` as Lead-allowed and freeze-safe for external state while gating `--out` targets that resolve inside the repository.
-- `TestHooksTildeRepoAndSkillPathsHonorInjectedEnv`: Verifies `InstallGitHooks` and `StatusGitHooks` expand tilde repo roots and `core.hooksPath` against injected `Env`, `RunGitHook` and `InstallHarnessHooks` honor injected `Env`, `EvaluateGuard` handles `PreToolUse` and `PostToolUse` tilde paths and fails closed when explicit `Env` omits home variables, `expandSkillTildePath` and `isSpecialistAuthorSkillPath` honor explicit `Env`, and `CheckCompaction` expands tilde repo paths against `Env`.
+- `TestHooksTildeRepoAndSkillPathsHonorInjectedEnv`: Verifies `InstallGitHooks` and `StatusGitHooks` expand tilde repo roots and `core.hooksPath` against injected `Env`, `RunGitHook` and `InstallHarnessHooks` honor injected `Env`, `EvaluateGuard` handles `PreToolUse` and `PostToolUse` tilde paths and fails closed when explicit `Env` omits home variables, `expandSkillTildePath` and `isSpecialistAuthorSkillPath` honor explicit `Env`, and `CheckCompaction` expands tilde repo paths against `Env` with strict positive and empty-env fail-closed assertions.
 
 ### internal/hooks/guard_workflow_test.go
 
@@ -712,6 +714,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestCleanEmptyStateAndCacheFastPaths`: Verifies `InspectStateDiskUsage` and `Clean` complete with zero warnings and no `git` invocations when external state and cache are empty, while still failing closed on an explicit invalid `--base` reference.
 - `TestCleanExplicitTempPathsProtectsBarProtectedFiles`: Verifies `Clean` rejects explicit `--temp-path` targets matching `bar.protected_files`, their ancestor directories, or children inside protected directories in Project Mode while allowing non-protected temp cleanup and leaving Global Mode unaffected.
 - `TestCleanAuditsDirAndDiskUsage`: Verifies `InspectStateDiskUsage` accounts for external audit session storage (`audits_bytes`) and `maldrek clean` prunes stale audit sessions for deleted/merged branches without touching active branch sessions.
+- `TestHygieneCleanAndTempTildeExpansionHonorInjectedEnv`: Verifies `InspectStateDiskUsage`, `expandTempPathUser`, and `Clean` expand tilde repo and temp paths strictly against injected `Env`/`Platform` and fail closed without falling back to host `os.UserHomeDir()`.
 
 ### internal/hygiene/protected_clean_test.go
 
@@ -761,6 +764,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestBackfillHarnessesConfigPreservesUTF8BOM`: Verifies `BackfillHarnessesConfig` migrates legacy default harness lists in BOM-prefixed `.maldrek.toml` files while retaining the leading UTF-8 BOM.
 - `TestNormalizeHarnessesAliasesWindsurfAndRejectsRetired`: Verifies that harness normalization aliases legacy `windsurf` to `devin`, deduplicates selections, and returns clear errors when retired `roo` or `gemini` identifiers are requested explicitly.
 - `TestSyncCheckNonBlockingOnUnmigratedConfigAndPlainSyncMigrates`: Verifies that `sync --check` stays non-blocking on unmigrated configs carrying retired keys or legacy harness IDs while plain `sync` performs the migration cleanly.
+- `TestInstallerCanonicalRulesAndFindKitRootHonorInjectedEnv`: Verifies `CheckCanonicalRules` expands tilde repo paths strictly against injected `Env`/`Platform` and fails closed on empty explicit `Env`, and verifies `FindKitRoot` expands tilde `MALDREK_ROOT` strictly against caller `lookupEnv` and fails closed when home variables are absent.
 
 ### internal/installer/legacy_migrate_test.go
 
@@ -1082,6 +1086,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestInitProjectRepoMutCfgNoStaleHarnessFiles`: Verifies initializing a project repository with a custom harness override writes only the selected harness instruction file and omits stale default harness files from both the working tree and git tree.
 - `TestPreparePreCommitUnbornGitDirEnvOverrideEnv`: Verifies `resolvePreCommitGitState` honors external unborn `GIT_DIR` and `GIT_WORK_TREE` overrides, reporting the external branch name with `hasHead` false.
 - `TestSweepPrepEnvPropagationAcrossSubflows`: Verifies `PrepareSweep`, `PrepareBaselineSweep`, and `sweepprep` subflows propagate explicit `Env` across freeze state, `MALDREK_HARNESS`, `MALDREK_CONTEXT_TOKENS`, tilde-expanded output/spec/rubric paths, and external state directories without leaking to ambient host directories.
+- `TestSweepPrepTildeRepoRootAndOptionsHonorInjectedEnv`: Verifies `PrepareSweep`, `PrepareBaselineSweep`, `prepareSimplifyScopeSweep`, `preparePreCommitSweep`, and `PrepareAudit` expand tilde repo, home, rubric, and output paths strictly against injected `Env`/`Platform` and fail closed when explicit `Env` omits home variables.
 
 ### internal/sweepreceipt/allow_once_test.go
 
@@ -1141,6 +1146,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestMultiHarnessSpecIsolationAndProvenanceHardening`: Verifies `latestObservedArchitectHarness` stops at the newest valid-timestamp `architect` entry even when empty-harnessed while ignoring malformed timestamps, `SaveBranchSpec`, `verifyArchitectSpawnProvenance`, and `ResolveSpecHarnessScope` prioritize explicit harness overrides over stale observed spawns (with `ModeExcluded` returning empty and invalid env values falling back), provenance checks never fall through to older other-harness spawns, and legacy empty-harness entries inherit explicit `opts.Harness`.
 - `TestExtractLabeledSectionValueOrderedAndATXSubheadings`: Verifies labeled section extraction handles ordered lists and ATX subheadings cleanly in Architect Spec parsing.
 - `TestArchitectProvenanceInheritAllowedWhenNotEnforcedOrModelFlagsNotRequired`: Verifies architect spawn provenance allows inherited models when enforcement is disabled or explicit model flags are not required.
+- `TestSweepReceiptTildeStoreAndSpecValidationHonorInjectedEnv`: Verifies `resolveStoreLocationForMode` and `ValidateArchitectSpec` resolve tilde repo paths strictly against injected `Env`/`Platform` and fail closed in `resolveStoreLocationForMode` and `resolveEffectiveSpecRepoRoot` when explicit `Env` omits home variables.
 
 ### internal/sweepreceipt/workflow_test.go
 

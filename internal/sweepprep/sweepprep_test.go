@@ -10009,7 +10009,7 @@ func TestSweepPrepUntouchedPackagesFreezeAndDecoupledHygiene(t *testing.T) {
 		}
 		cfg.Workflow.FindingsHygieneMode = "off"
 		cfg.Workflow.NonConvergenceMode = "enforce"
-		pf, errNote, pfCheck, ncCheck := loadPriorFindingsForPreCommit(context.Background(), repo, cfg, home, nil, "feat/test", false)
+		pf, errNote, pfCheck, ncCheck := loadPriorFindingsForPreCommit(context.Background(), repo, cfg, home, nil, "", "feat/test", false)
 		if errNote != "" || pf == nil {
 			t.Fatalf("unexpected error loading prior findings: errNote=%q pf=%+v", errNote, pf)
 		}
@@ -10068,7 +10068,7 @@ func TestPreCommitSkipsPriorFindingsWhenBothModesOff(t *testing.T) {
 	cfg.Workflow.FindingsHygieneMode = "off"
 	cfg.Workflow.NonConvergenceMode = "off"
 
-	pf, errNote, pfCheck, ncCheck := loadPriorFindingsForPreCommit(context.Background(), repo, cfg, home, nil, "feat/test", false)
+	pf, errNote, pfCheck, ncCheck := loadPriorFindingsForPreCommit(context.Background(), repo, cfg, home, nil, "", "feat/test", false)
 	if errNote != "" || ncCheck != nil {
 		t.Fatalf("expected empty errNote and nil ncCheck when both modes off, got errNote=%q ncCheck=%+v", errNote, ncCheck)
 	}
@@ -10095,7 +10095,7 @@ func TestPreCommitSkipsPriorFindingsWhenBothModesOff(t *testing.T) {
 		"",
 	}, "\n"))
 	cfg.Workflow.NonConvergenceMode = "enforce"
-	pf2, errNote2, pfCheck2, ncCheck2 := loadPriorFindingsForPreCommit(context.Background(), repo, cfg, home, nil, "feat/test", false)
+	pf2, errNote2, pfCheck2, ncCheck2 := loadPriorFindingsForPreCommit(context.Background(), repo, cfg, home, nil, "", "feat/test", false)
 	if errNote2 != "" || pf2 == nil {
 		t.Fatalf("unexpected error when non_convergence_mode=enforce: errNote=%q pf=%+v", errNote2, pf2)
 	}
@@ -10926,7 +10926,7 @@ func TestSweepPrepErrorRenderInlineCodeAndWriteBundleSafelyRedaction(t *testing.
 
 	// 2. writeBundleSafely error redaction
 	repo := t.TempDir()
-	_, err := writeBundleSafely(filepath.Join(repo, fullSecret)+"/", repo, "# bundle\n", nil)
+	_, err := writeBundleSafely(filepath.Join(repo, fullSecret)+"/", repo, "# bundle\n", nil, "")
 	if err == nil {
 		t.Fatalf("expected writeBundleSafely to fail on trailing slash")
 	}
@@ -11275,5 +11275,207 @@ func TestSweepPrepEnvPropagationAcrossSubflows(t *testing.T) {
 	}
 	if !strings.Contains(string(auditBytes), "Env Rubric") {
 		t.Errorf("expected custom rubric text in audit-bundle.md:\n%s", string(auditBytes))
+	}
+}
+
+func TestSweepPrepTildeRepoRootAndOptionsHonorInjectedEnv(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	tmp := t.TempDir()
+	envHome := filepath.Join(tmp, "sweepprep-tilde-home-sentinel")
+	repo := filepath.Join(envHome, "repo")
+	altHome := filepath.Join(envHome, "home")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(altHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resolvedEnvHome, err := filepath.EvalSymlinks(envHome)
+	if err != nil {
+		resolvedEnvHome = envHome
+	}
+	env := map[string]string{
+		"HOME":            resolvedEnvHome,
+		"USERPROFILE":     resolvedEnvHome,
+		"XDG_CONFIG_HOME": filepath.Join(resolvedEnvHome, ".config"),
+		"APPDATA":         filepath.Join(resolvedEnvHome, ".config"),
+		"LOCALAPPDATA":    filepath.Join(resolvedEnvHome, ".local"),
+		"XDG_CACHE_HOME":  filepath.Join(resolvedEnvHome, ".cache"),
+		"XDG_STATE_HOME":  filepath.Join(resolvedEnvHome, ".local", "state"),
+	}
+
+	cfg, err := config.DefaultConfigForProfile("standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Bar.RequireTestsDocParity = false
+	cfg.Hygiene.MinFreeDiskGB = 0
+	cfg.Git.DefaultBranch = "main"
+	testutil.CloneGitRepo(t, repo, "main")
+	if _, err := config.WriteConfig(repo, cfg, false); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(repo, "pkg", "a.go"), "package pkg\nfunc A() int { return 1 }\n")
+	runGitTest(t, repo, "add", "-A")
+	runGitTest(t, repo, "commit", "-m", "initial")
+	testutil.SetBranchPureFS(t, repo, "feat/sp-tilde-env")
+	writeFile(t, filepath.Join(repo, "pkg", "a.go"), "package pkg\nfunc A() int { return 2 }\n")
+	runGitTest(t, repo, "add", "pkg/a.go")
+	runGitTest(t, repo, "commit", "-m", "update a")
+	writeFile(t, filepath.Join(resolvedEnvHome, "audit-rubric.md"), "# Env Rubric\n")
+
+	base := "main"
+	emptyEnv := map[string]string{}
+
+	// 1. PrepareSweep with ~/repo, HomeDir: "~/home", OutPath: "~/sweep.md".
+	sweepOut := "~/sweep.md"
+	if _, err := PrepareSweep(ctx, "~/repo", SweepOptions{
+		BaseRef:       &base,
+		HomeDir:       "~/home",
+		OutPath:       &sweepOut,
+		SkipChecks:    true,
+		IncludeSkills: Bool(false),
+		Env:           env,
+		Platform:      "linux",
+		DiskUsageFn:   ampleDisk,
+	}); err != nil {
+		t.Fatalf("PrepareSweep(~/repo, env) error: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(resolvedEnvHome, "sweep.md")); err != nil {
+		t.Fatalf("expected sweep.md under envHome: %v", err)
+	}
+	if _, err := PrepareSweep(ctx, "~/repo", SweepOptions{
+		BaseRef:       &base,
+		HomeDir:       "~/home",
+		OutPath:       &sweepOut,
+		SkipChecks:    true,
+		IncludeSkills: Bool(false),
+		Env:           emptyEnv,
+		Platform:      "linux",
+		DiskUsageFn:   ampleDisk,
+	}); err == nil {
+		t.Fatal("expected PrepareSweep to fail closed on empty explicit Env")
+	}
+
+	// 2. PrepareBaselineSweep with ~/repo, HomeDir: "~/home", OutPath: "~/baseline.md".
+	baseOut := "~/baseline.md"
+	if _, err := PrepareBaselineSweep(ctx, "~/repo", BaselineOptions{
+		HomeDir:       "~/home",
+		OutPath:       &baseOut,
+		SkipChecks:    true,
+		IncludeSkills: Bool(false),
+		Env:           env,
+		Platform:      "linux",
+		DiskUsageFn:   ampleDisk,
+	}); err != nil {
+		t.Fatalf("PrepareBaselineSweep(~/repo, env) error: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(resolvedEnvHome, "baseline.md")); err != nil {
+		t.Fatalf("expected baseline.md under envHome: %v", err)
+	}
+	if _, err := PrepareBaselineSweep(ctx, "~/repo", BaselineOptions{
+		HomeDir:       "~/home",
+		OutPath:       &baseOut,
+		SkipChecks:    true,
+		IncludeSkills: Bool(false),
+		Env:           emptyEnv,
+		Platform:      "linux",
+		DiskUsageFn:   ampleDisk,
+	}); err == nil {
+		t.Fatal("expected PrepareBaselineSweep to fail closed on empty explicit Env")
+	}
+
+	// 3. prepareSimplifyScopeSweep with ~/repo, HomeDir: "~/home", OutPath: "~/simplify.md".
+	simpOut := "~/simplify.md"
+	if _, err := prepareSimplifyScopeSweep(ctx, "~/repo", SweepOptions{
+		HomeDir:       "~/home",
+		OutPath:       &simpOut,
+		SkipChecks:    true,
+		Simplify:      true,
+		ScopePaths:    []string{"pkg/a.go"},
+		IncludeSkills: Bool(false),
+		Env:           env,
+		Platform:      "linux",
+		DiskUsageFn:   ampleDisk,
+	}); err != nil {
+		t.Fatalf("prepareSimplifyScopeSweep(~/repo, env) error: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(resolvedEnvHome, "simplify.md")); err != nil {
+		t.Fatalf("expected simplify.md under envHome: %v", err)
+	}
+	if _, err := prepareSimplifyScopeSweep(ctx, "~/repo", SweepOptions{
+		HomeDir:       "~/home",
+		OutPath:       &simpOut,
+		SkipChecks:    true,
+		Simplify:      true,
+		ScopePaths:    []string{"pkg/a.go"},
+		IncludeSkills: Bool(false),
+		Env:           emptyEnv,
+		Platform:      "linux",
+		DiskUsageFn:   ampleDisk,
+	}); err == nil {
+		t.Fatal("expected prepareSimplifyScopeSweep to fail closed on empty explicit Env")
+	}
+
+	// 4. preparePreCommitSweep with ~/repo, HomeDir: "~/home", OutPath: "~/precommit.md".
+	writeFile(t, filepath.Join(repo, "pkg", "a.go"), "package pkg\nfunc A() int { return 3 }\n")
+	pcOut := "~/precommit.md"
+	if _, err := preparePreCommitSweep(ctx, "~/repo", SweepOptions{
+		BaseRef:       &base,
+		HomeDir:       "~/home",
+		OutPath:       &pcOut,
+		SkipChecks:    true,
+		PreCommit:     true,
+		IncludeSkills: Bool(false),
+		Env:           env,
+		Platform:      "linux",
+		DiskUsageFn:   ampleDisk,
+	}); err != nil {
+		t.Fatalf("preparePreCommitSweep(~/repo, env) error: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(resolvedEnvHome, "precommit.md")); err != nil {
+		t.Fatalf("expected precommit.md under envHome: %v", err)
+	}
+	if _, err := preparePreCommitSweep(ctx, "~/repo", SweepOptions{
+		BaseRef:       &base,
+		HomeDir:       "~/home",
+		OutPath:       &pcOut,
+		SkipChecks:    true,
+		PreCommit:     true,
+		IncludeSkills: Bool(false),
+		Env:           emptyEnv,
+		Platform:      "linux",
+		DiskUsageFn:   ampleDisk,
+	}); err == nil {
+		t.Fatal("expected preparePreCommitSweep to fail closed on empty explicit Env")
+	}
+
+	// 5. PrepareAudit with ~/repo, HomeDir: "~/home", Rubric: "~/audit-rubric.md", OutPath: "~/audit.md".
+	if _, err := PrepareAudit(ctx, AuditPrepOptions{
+		RepoRoot:    "~/repo",
+		Rubric:      "~/audit-rubric.md",
+		BaseRef:     "main",
+		OutPath:     "~/audit.md",
+		ResolveOpts: config.ResolveOptions{HomeDir: "~/home", Env: env, Platform: "linux"},
+	}); err != nil {
+		t.Fatalf("PrepareAudit(~/repo, env) error: %v", err)
+	}
+	auditBytes, err := os.ReadFile(filepath.Join(resolvedEnvHome, "audit.md"))
+	if err != nil {
+		t.Fatalf("expected audit.md under envHome: %v", err)
+	}
+	if !strings.Contains(string(auditBytes), "Env Rubric") {
+		t.Errorf("expected custom rubric in audit.md:\n%s", string(auditBytes))
+	}
+	if _, err := PrepareAudit(ctx, AuditPrepOptions{
+		RepoRoot:    "~/repo",
+		Rubric:      "~/audit-rubric.md",
+		BaseRef:     "main",
+		OutPath:     "~/audit.md",
+		ResolveOpts: config.ResolveOptions{HomeDir: "~/home", Env: emptyEnv, Platform: "linux"},
+	}); err == nil {
+		t.Fatal("expected PrepareAudit to fail closed on empty explicit Env")
 	}
 }

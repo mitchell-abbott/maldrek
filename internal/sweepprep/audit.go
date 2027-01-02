@@ -104,10 +104,10 @@ func builtInAuditRubricText(name string) (string, bool) {
 // Custom rubric files reject symlinks/junctions, non-regular files, files > 64 KiB,
 // NUL bytes, and invalid UTF-8. Matched secrets are redacted BEFORE hashing or returning.
 func ReadRubricBounded(repoRoot, rubricArg string) (rubricName, rubricKey, rubricText, rubricSHA256 string, isBuiltIn bool, err error) {
-	return readRubricBoundedWithEnv(repoRoot, rubricArg, nil)
+	return readRubricBoundedWithEnv(repoRoot, rubricArg, nil, "")
 }
 
-func readRubricBoundedWithEnv(repoRoot, rubricArg string, env map[string]string) (rubricName, rubricKey, rubricText, rubricSHA256 string, isBuiltIn bool, err error) {
+func readRubricBoundedWithEnv(repoRoot, rubricArg string, env map[string]string, platform string) (rubricName, rubricKey, rubricText, rubricSHA256 string, isBuiltIn bool, err error) {
 	trimmed := strings.TrimSpace(rubricArg)
 	if trimmed == "" {
 		return "", "", "", "", false, &SweepPrepError{Msg: "--rubric is required (built-in: spec-conformance, docs-clarity, security, performance, or a file path)"}
@@ -117,7 +117,7 @@ func readRubricBoundedWithEnv(repoRoot, rubricArg string, env map[string]string)
 		return lower, lower, text, sha256HexString(text), true, nil
 	}
 
-	expanded, expErr := config.ExpandUserWithEnv(trimmed, env, "")
+	expanded, expErr := config.ExpandUserWithEnv(trimmed, env, platform)
 	if expErr != nil {
 		return "", "", "", "", false, &SweepPrepError{
 			Msg: fmt.Sprintf("unable to resolve --rubric path %s: %s", prescreens.RedactSecretsInText(trimmed), prescreens.RedactSecretsInText(expErr.Error())),
@@ -810,16 +810,13 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 		return nil, &SweepPrepError{Msg: "cannot combine --base, --scope, and --baseline (mutually exclusive)"}
 	}
 
-	root, err := resolveSweepRepoRoot(opts.RepoRoot)
+	root, err := resolveSweepRepoRoot(opts.RepoRoot, opts.ResolveOpts.Env, opts.ResolveOpts.Platform)
 	if err != nil {
 		return nil, err
 	}
-	resolvedHome := opts.ResolveOpts.HomeDir
-	if resolvedHome == "" {
-		resolvedHome, _, err = resolveSweepHomeDirs("", "", opts.ResolveOpts.Env)
-		if err != nil {
-			return nil, err
-		}
+	resolvedHome, err := resolveOptionalHomeDir(opts.ResolveOpts.HomeDir, opts.ResolveOpts.Env, opts.ResolveOpts.Platform)
+	if err != nil {
+		return nil, err
 	}
 	resolvedCfg, err := config.ResolveWithSources(ctx, root, config.LoadOptions{
 		HomeDir:  resolvedHome,
@@ -839,7 +836,7 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 		}, nil
 	}
 
-	rubricName, rubricKey, rubricText, rubricSHA256, _, err := readRubricBoundedWithEnv(root, opts.Rubric, opts.ResolveOpts.Env)
+	rubricName, rubricKey, rubricText, rubricSHA256, _, err := readRubricBoundedWithEnv(root, opts.Rubric, opts.ResolveOpts.Env, opts.ResolveOpts.Platform)
 	if err != nil {
 		return nil, err
 	}
@@ -942,6 +939,7 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 		archSpec, sErr := resolveArchitectSpecForSweep(root, cfg.Mode, branch, resolvedHome, false, SweepOptions{
 			ArchSpecPath: opts.ArchSpecPath,
 			Env:          opts.ResolveOpts.Env,
+			Platform:     opts.ResolveOpts.Platform,
 		})
 		if sErr != nil {
 			return nil, sErr
@@ -959,7 +957,7 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 	if opts.MaxBytes > 0 {
 		maxBytesPtr = Int(opts.MaxBytes)
 	}
-	tokens, _, err := ResolveEffectiveContextTokens(cfg, SweepOptions{ContextTokens: ctxTokPtr, Env: opts.ResolveOpts.Env})
+	tokens, _, err := ResolveEffectiveContextTokens(cfg, SweepOptions{ContextTokens: ctxTokPtr, Env: opts.ResolveOpts.Env, Platform: opts.ResolveOpts.Platform})
 	if err != nil {
 		return nil, err
 	}
@@ -1026,7 +1024,7 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 	}
 
 	if strings.TrimSpace(opts.OutPath) != "" {
-		written, werr := writeBundleSafely(opts.OutPath, root, res.BundleMarkdown, opts.ResolveOpts.Env)
+		written, werr := writeBundleSafely(opts.OutPath, root, res.BundleMarkdown, opts.ResolveOpts.Env, opts.ResolveOpts.Platform)
 		if werr != nil {
 			return nil, werr
 		}

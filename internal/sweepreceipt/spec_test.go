@@ -2477,3 +2477,87 @@ func TestArchitectProvenanceInheritAllowedWhenNotEnforcedOrModelFlagsNotRequired
 		})
 	}
 }
+
+func TestSweepReceiptTildeStoreAndSpecValidationHonorInjectedEnv(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	envHome := filepath.Join(tmp, "sweepreceipt-tilde-home-sentinel")
+	repo := filepath.Join(envHome, "repo")
+	if err := os.MkdirAll(filepath.Join(repo, "internal", "existing"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "internal", "existing", "existing.go"), []byte("package existing\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resolvedEnvHome, err := filepath.EvalSymlinks(envHome)
+	if err != nil {
+		resolvedEnvHome = envHome
+	}
+	env := map[string]string{
+		"HOME":            resolvedEnvHome,
+		"USERPROFILE":     resolvedEnvHome,
+		"XDG_CONFIG_HOME": filepath.Join(resolvedEnvHome, ".config"),
+		"APPDATA":         filepath.Join(resolvedEnvHome, ".config"),
+		"LOCALAPPDATA":    filepath.Join(resolvedEnvHome, ".local"),
+		"XDG_CACHE_HOME":  filepath.Join(resolvedEnvHome, ".cache"),
+		"XDG_STATE_HOME":  filepath.Join(resolvedEnvHome, ".local", "state"),
+	}
+	emptyEnv := map[string]string{}
+
+	loc, _, err := resolveStoreLocationForMode("~/repo", config.ModeProject, config.ResolveOptions{
+		Env:      env,
+		Platform: "linux",
+	})
+	if err != nil {
+		t.Fatalf("resolveStoreLocationForMode(~/repo, env) error: %v", err)
+	}
+	if !strings.HasPrefix(loc.storeDir, resolvedEnvHome) {
+		t.Fatalf("loc.storeDir = %q, want prefix %q", loc.storeDir, resolvedEnvHome)
+	}
+	if _, _, err := resolveStoreLocationForMode("~/repo", config.ModeProject, config.ResolveOptions{
+		Env:      emptyEnv,
+		Platform: "linux",
+	}); err == nil {
+		t.Fatal("expected resolveStoreLocationForMode to fail closed on empty explicit Env")
+	}
+
+	cfg, err := config.DefaultConfigForProfile("strict")
+	if err != nil {
+		t.Fatal(err)
+	}
+	minTier, minEffort := skills.DomainMinFloor("architect")
+
+	mdExisting := validArchitectSpecMarkdown("- Edit `internal/existing/existing.go`\n- New packages / subsystems: None\n", "")
+	resExisting, err := ValidateArchitectSpec("~/repo", cfg, mdExisting, ValidateSpecOptions{
+		ModelTier: minTier,
+		Effort:    minEffort,
+		Env:       env,
+		Platform:  "linux",
+	})
+	if err != nil || !resExisting.OK {
+		t.Fatalf("ValidateArchitectSpec(existing, env) = (%+v, %v), want OK", resExisting, err)
+	}
+	if resExisting.OwnerCheckinRequired {
+		t.Fatalf("expected existing package under envHome/repo not to trigger owner check-in: %+v", resExisting.OwnerCheckinReasons)
+	}
+
+	mdNew := validArchitectSpecMarkdown("- Add `internal/newpkg/newpkg.go`\n- New packages / subsystems: `internal/newpkg`\n", "")
+	resNew, err := ValidateArchitectSpec("~/repo", cfg, mdNew, ValidateSpecOptions{
+		ModelTier: minTier,
+		Effort:    minEffort,
+		Env:       env,
+		Platform:  "linux",
+	})
+	if err != nil || !resNew.OK {
+		t.Fatalf("ValidateArchitectSpec(newpkg, env) = (%+v, %v), want OK", resNew, err)
+	}
+	if !resNew.OwnerCheckinRequired {
+		t.Fatalf("expected new package under envHome/repo to trigger owner check-in: %+v", resNew)
+	}
+
+	// Empty explicit Env must fail closed in resolveEffectiveSpecRepoRoot (never resolving host HOME).
+	if _, err := resolveEffectiveSpecRepoRoot("~/repo", cfg, emptyEnv, "linux"); err == nil {
+		t.Fatal("expected resolveEffectiveSpecRepoRoot to fail closed on empty explicit Env")
+	}
+}

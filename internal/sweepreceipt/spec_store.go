@@ -540,6 +540,7 @@ func SaveBranchSpec(
 		Effort:    opts.Effort,
 		Harness:   specHarness,
 		Env:       opts.ResolveOpts.Env,
+		Platform:  opts.ResolveOpts.Platform,
 	})
 	if err != nil {
 		return nil, err

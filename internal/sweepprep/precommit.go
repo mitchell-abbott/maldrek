@@ -702,14 +702,15 @@ func runPreCommitChecks(
 	allowProtected bool,
 	homeDir string,
 	env map[string]string,
+	platform string,
 	diskUsageFn doctor.DiskUsageFunc,
 	resolvedGitIn *checkbar.ResolvedGitInput,
 	doctorPre *doctor.GitHygienePreResolved,
 ) ([]checks.CheckResult, error) {
 	results := make([]checks.CheckResult, 0, 12)
-	results = append(results, doctor.CheckDiskSpaceWithEnv(repoRoot, cfg, nil, diskUsageFn, env, ""))
+	results = append(results, doctor.CheckDiskSpaceWithEnv(repoRoot, cfg, nil, diskUsageFn, env, platform))
 
-	syncDocChecks, err := checkbar.RunRepoSyncAndDocChecks(ctx, repoRoot, cfg, config.LoadOptions{HomeDir: homeDir, Env: env})
+	syncDocChecks, err := checkbar.RunRepoSyncAndDocChecks(ctx, repoRoot, cfg, config.LoadOptions{HomeDir: homeDir, Env: env, Platform: platform})
 	if err != nil {
 		return nil, err
 	}
@@ -722,7 +723,7 @@ func runPreCommitChecks(
 		b := effectiveBase
 		protBaseRef = &b
 	}
-	barChecks, err := runFoldedBarGateChecksWithResolvedGit(ctx, repoRoot, cfg, allowProtected, protBaseRef, resolvedGitIn, homeDir, branch, env)
+	barChecks, err := runFoldedBarGateChecksWithResolvedGit(ctx, repoRoot, cfg, allowProtected, protBaseRef, resolvedGitIn, homeDir, branch, env, platform)
 	if err != nil {
 		return nil, err
 	}
@@ -794,6 +795,7 @@ func loadPriorFindingsForPreCommit(
 	cfg *config.Config,
 	resolvedHome string,
 	env map[string]string,
+	platform string,
 	branch string,
 	ackNonConvergence bool,
 ) (*PreCommitPriorFindings, string, checks.CheckResult, *checks.CheckResult) {
@@ -818,6 +820,7 @@ func loadPriorFindingsForPreCommit(
 		StatusFilter: "all",
 		HomeDir:      resolvedHome,
 		Env:          env,
+		Platform:     platform,
 	}
 	if branch != "" && branch != "HEAD" {
 		b := branch
@@ -1183,6 +1186,7 @@ func runPreCommitChecksPhase(
 			opts.AllowProtected,
 			resolvedHome,
 			opts.Env,
+			opts.Platform,
 			opts.DiskUsageFn,
 			resolvedGitIn,
 			doctorPre,
@@ -1193,7 +1197,7 @@ func runPreCommitChecksPhase(
 	}
 
 	priorFindings, priorFindingsErrNote, priorCheck, nonConvCheck := loadPriorFindingsForPreCommit(
-		ctx, root, cfg, resolvedHome, opts.Env, gitState.branch, opts.AckNonConvergence,
+		ctx, root, cfg, resolvedHome, opts.Env, opts.Platform, gitState.branch, opts.AckNonConvergence,
 	)
 	if !opts.SkipChecks || priorCheck.Status == checks.StatusFail {
 		checkList = append(checkList, priorCheck)
@@ -1799,7 +1803,7 @@ func routePreCommitSpecialists(
 	audit preCommitAuditResult,
 	opts SweepOptions,
 ) (*skills.DiffSkillRouting, *skills.RepoContextPacket, error) {
-	liveCtx, ctxErr := skills.InspectRepoContext(ctx, root, cfg, skills.TailorContextOptions{Env: opts.Env})
+	liveCtx, ctxErr := skills.InspectRepoContext(ctx, root, cfg, skills.TailorContextOptions{Env: opts.Env, Platform: opts.Platform})
 	if ctxErr != nil {
 		return nil, nil, ctxErr
 	}
@@ -1809,6 +1813,7 @@ func routePreCommitSpecialists(
 		HomeDir:        skillsHome,
 		IncludeManaged: false,
 		Env:            opts.Env,
+		Platform:       opts.Platform,
 	})
 	if serr != nil {
 		return nil, nil, serr
@@ -1863,6 +1868,7 @@ func routePreCommitSpecialists(
 		Now:              opts.Now,
 		HomeDir:          skillsHome,
 		Env:              opts.Env,
+		Platform:         opts.Platform,
 	})
 	if merr != nil {
 		return nil, nil, merr
@@ -1890,17 +1896,17 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 	includeSkills := opts.IncludeSkills == nil || *opts.IncludeSkills
 	includePrescreens := opts.IncludePrescreens == nil || *opts.IncludePrescreens
 
-	resolvedHome, skillsHome, err := resolveSweepHomeDirs(opts.HomeDir, opts.SkillsHome, opts.Env)
+	resolvedHome, skillsHome, err := resolveSweepHomeDirs(opts.HomeDir, opts.SkillsHome, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
 
-	rootPre, err := resolveSweepRepoRoot(repoRoot)
+	rootPre, err := resolveSweepRepoRoot(repoRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
 
-	cfg, err := loadSweepConfig(ctx, rootPre, resolvedHome, opts.Env)
+	cfg, err := loadSweepConfig(ctx, rootPre, resolvedHome, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
@@ -1910,7 +1916,7 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		return nil, &SweepPrepError{Msg: err.Error(), Err: err}
 	}
 
-	root, gitToplevel, repoSubpath, scope, caseInsensitive, err := resolveRepoAndGitRoot(ctx, rootPre)
+	root, gitToplevel, repoSubpath, scope, caseInsensitive, err := resolveRepoAndGitRoot(ctx, rootPre, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, err
 	}
@@ -2102,7 +2108,7 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 
 	var bundlePath *string
 	if opts.OutPath != nil {
-		written, werr := writeBundleSafely(*opts.OutPath, root, bundleMarkdown, opts.Env)
+		written, werr := writeBundleSafely(*opts.OutPath, root, bundleMarkdown, opts.Env, opts.Platform)
 		if werr != nil {
 			return nil, werr
 		}

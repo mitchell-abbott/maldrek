@@ -13,6 +13,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 - **Item 8.2 — Anti-Adversarial Hard Blocker, Self-Defense Bloat Removal, & User Config Sovereignty (`Dec 28, 2026`):** Branched `feat/item8-2-anti-adversarial-and-bloat-removal` off `release/next` (`a4939db`). Intentionally removed pre-Item-8.2 self-defense bloat across git and non-git subsystems (`bar.ratchet_no_growth_globs`, `os.Root` ancestor-symlink/TOCTOU walkers, `StagedSnapshot`, shell-mutator scanners, git-flag-smuggling loops, Stop latches, execution-time agent write-authority policing, external spec SHA-256 tamper checks, dangling-symlink checks). None of those intentional removals are findings — never add or re-add self-defense code.
 - **Round 1 Sweep Triage (HEAD e2209de) (Jan 1, 2027, 4:26 PM CST):** gofmt alignment violation in internal/cli/wave1_contracts_test.go:29-44 (workflowCancelInProgressTrueRE var block) fails CI gofmt gate.
 - **Round 2 Sweep Triage (Jan 1, 2027, 9:52 PM CST):** Complete Env tilde / repo-root / RepoCacheID isolation across config.FindRepoRootWithEnv, nits.ResolveExistingRepoRootWithEnv, doctor.CheckDiskSpaceWithEnv, skills.TailorContextOptions, hooks, skills, cli, doctor, nits, findings, and sweepprep.
+- **Round 3 Sweep Triage (Jan 1, 2027, 10:24 PM CST):** Export checkbar.ResolveRepoRootWithEnv and wire opts.Env/opts.Platform across RunCheckBar (config.ResolveWithSources, findings.CheckFindingsHygiene, CheckNitsHygiene, ResolveRepoRootWithEnv, ExpandUserWithEnv, checkRepoSpecialistsFresh) and RunFoldedBarGatesBatch.
 
 | ID | Triage | Bar | Status | Summary |
 | --- | --- | --- | --- | --- |
@@ -88,6 +89,10 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R2-F3` | Keep | Bar #1 | Fixed | Strengthen vacuous --no-hooks dedup and legacy-heal tilde regression sub-checks in TestAppEnvInjectionHermeticIsolation (internal/cli/cli_test.go). |
 | `R2-D2` | Dropped | — | Dropped | Round 2 dropped item R2-D2 (tailor_store.go:578 ambient branch). — Dropped: False positive: internal/skills/tailor_store.go:578 executes exclusively when opts.Env == nil (ambient mode), after the opts.Env != nil branch returns at line 560. (Jan 1, 2027, 9:53 PM CST) |
 | `R2-D3` | Dropped | — | Dropped | Round 2 dropped item R2-D3 (out-of-scope already hermetic CLI paths). — Dropped: Out of branch scope and already hermetic on CLI paths: internal/cli/root.go:851-890 and loadTailorRepoContext expand ~ via config.ExpandUserWithEnv before invoking untouched packages and exported CollectTailorChangedFiles. (Jan 1, 2027, 9:53 PM CST) |
+| `R3-F1` | Keep | Bar #1 | Fixed | Export checkbar.ResolveRepoRootWithEnv and wire opts.Env/opts.Platform across RunCheckBar (config.ResolveWithSources, findings.CheckFindingsHygiene, CheckNitsHygiene, ResolveRepoRootWithEnv, ExpandUserWithEnv, checkRepoSpecialistsFresh) and RunFoldedBarGatesBatch. |
+| `R3-F2` | Keep | Bar #1 | Fixed | Wire Env/Platform tilde and repo-root resolution across remaining downstream App.Env consumers (sweepprep, sweepreceipt, hygiene, detect, installer). |
+| `R3-F3` | Keep | Bar #1 | Fixed | Replace 4 vacuous sub-checks in TestHooksTildeRepoAndSkillPathsHonorInjectedEnv (internal/hooks/guard_test.go) with strict positive and empty-env fail-closed assertions. |
+| `R3-D1` | Dropped | — | Dropped | Round 3 dropped item R3-D1 (Env-free legacy APIs already pre-expanded by CLI). — Dropped: Verified clean or Env-free legacy APIs already pre-expanded by CLI and/or loading shared .maldrek.toml only (DisableLocal/DisableUser). (Jan 1, 2027, 10:24 PM CST) |
 
 ## Completed Branches
 
