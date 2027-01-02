@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/skill-body-size-cap` | Jan 2, 2027, 12:49 AM CST | In Progress (Round 2 fixes) | Round 2 frozen sweep & PR delivery to release/next |
+| `feat/skill-body-size-cap` | Jan 2, 2027, 12:49 AM CST | Completed (Jan 2, 2027, 1:44 AM CST) | Round 2 frozen 8-pass sweep clean (0 kept findings; 0/0/0/0 security, performance, and blind docs-clarity) on feat/skill-body-size-cap: enforced two-band skill body-size cap (20,000 B warn / 24,000 B fail), progressive-disclosure references/ support and drift checks across all 17 harnesses, lossless tightening of bundled skills and repo specialists under 19,500 B body, and full test/docs parity. |
 
 ## Active Branch Steps & Kept Findings
 
@@ -81,16 +81,12 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R2-D2` | Dropped | — | Dropped | Round 2 dropped item R2-D2 (tailor_store.go:578 ambient branch). — Dropped: False positive: internal/skills/tailor_store.go:578 executes exclusively when opts.Env == nil (ambient mode), after the opts.Env != nil branch returns at line 560. (Jan 1, 2027, 9:53 PM CST) |
 | `R2-D3` | Dropped | — | Dropped | Round 2 dropped item R2-D3 (out-of-scope already hermetic CLI paths). — Dropped: Out of branch scope and already hermetic on CLI paths: internal/cli/root.go:851-890 and loadTailorRepoContext expand ~ via config.ExpandUserWithEnv before invoking untouched packages and exported CollectTailorChangedFiles. (Jan 1, 2027, 9:53 PM CST) |
 | `R3-D1` | Dropped | — | Dropped | Round 3 dropped item R3-D1 (Env-free legacy APIs already pre-expanded by CLI). — Dropped: Verified clean or Env-free legacy APIs already pre-expanded by CLI and/or loading shared .maldrek.toml only (DisableLocal/DisableUser). (Jan 1, 2027, 10:24 PM CST) |
-| `CR1-1` | Keep | Bar #1 | Fixed | Expanded 4 Round 1 tests in `doctor_test.go` and `installer_test.go` for `24,000` B/CRLF/cached/missing-ref/embedded-kit parity. |
-| `CR2-1` | Keep | Bar #1 | Fixed | Removed fabricated `workflow, spec, audit` packages from `.maldrek/specialists/{backend,testing}/SKILL.md`. |
-| `CR2-2` | Keep | Bar #4 | Fixed | Updated `docs/how-it-works.md:156,166` to match `guard_subagent.go` pre-`v3.0.0` / `3.0.x` Gate D and Gate C `skill_body_too_large` advisory downgrade and fail-closed semantics. |
-| `DC-1` | Keep | Bar #4 | Fixed | Updated specialist-skills-and-teams.mdx:27 code-block title above 'maldrek skills cache list' to remove misleading 'or prune stale entries' text. |
-| `DC-2` | Keep | Bar #4 | Fixed | Rewrote 'Auto-saves before chat compacts' glossary bullet in ai-coding-tools.md:12 in non-circular plain English. |
 
 ## Completed Branches
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `feat/skill-body-size-cap` | Jan 2, 2027, 12:49 AM CST | Jan 2, 2027, 1:44 AM CST | — | Round 2 frozen 8-pass sweep clean (0 kept findings; 0/0/0/0 security, performance, and blind docs-clarity) on feat/skill-body-size-cap: enforced two-band skill body-size cap (20,000 B warn / 24,000 B fail), progressive-disclosure references/ support and drift checks across all 17 harnesses, lossless tightening of bundled skills and repo specialists under 19,500 B body, and full test/docs parity. |
 | `fix/parallel-test-global-races` | — | Jan 1, 2027, 11:19 PM CST | — | Round 1 frozen 3-pass sweep (code-review, refactoring, triage) cleared with 0 kept findings; serialized TestInspectLegacyCIWorkflowAndPinResolution (version.Version) and TestSyncRepoSpecialistsMetadata (syncWriteFileAtomicInRoot) and registered both in allowedSerialTests. |
 | `perf/windows-ci-parallelism-and-sharding` | Jan 1, 2027, 8:57 PM CST | Jan 1, 2027, 10:40 PM CST | — | Round 4 frozen 7-pass sweep clean (0 kept findings, 0/0/0/0 security & performance tallies) on perf/windows-ci-parallelism-and-sharding; ready for squash PR to release/next. |
 | `feat/structural-stack-manifest-hash` | — | Jan 1, 2027, 8:00 PM CST | — | Round 1 frozen 7-pass sweep clean (0 kept findings, 0/0/0/0 security/docs-clarity) on canonical structural stack_manifest_hash. |
