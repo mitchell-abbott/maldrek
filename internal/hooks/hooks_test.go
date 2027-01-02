@@ -279,7 +279,7 @@ func TestGitHooksRunPreCommitPrePushAndCommitMsg(t *testing.T) {
 		}
 
 		// Switch to feature branch for remaining pre-commit checks.
-		runTestGit(t, repo, "checkout", "-b", "feat/hook-checks")
+		testutil.SetBranchPureFS(t, repo, "feat/hook-checks")
 
 		// 2. Blocked staged glob (.env) blocked.
 		writeTestFile(t, filepath.Join(repo, ".env"), "FOO=bar\n", 0o644)
@@ -351,20 +351,20 @@ func TestGitHooksRunPreCommitPrePushAndCommitMsg(t *testing.T) {
 			`harnesses = ["claude"]`, "harnesses = [\"claude\"]\nrequire_specialist_skills = false", 1,
 		) + "\n[maldrek.workflow]\nstate_machine = \"off\"\n\n[maldrek.specialists]\nrequire_explicit_model = \"off\"\n"
 		repo, home, env := initTestGitRepo(t, strictTOML)
-		baseSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+		baseSHA := testutil.HeadOIDPureFS(t, repo)
 
 		// Create a diverging commit on another branch to simulate force-push.
-		runTestGit(t, repo, "checkout", "-b", "other-branch")
+		testutil.SetBranchPureFS(t, repo, "other-branch")
 		writeTestFile(t, filepath.Join(repo, "other.go"), "package main\nfunc other() {}\n", 0o644)
 		runTestGit(t, repo, "add", "other.go")
 		runTestGit(t, repo, "commit", "-m", "other commit")
-		otherSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+		otherSHA := testutil.HeadOIDPureFS(t, repo)
 
 		runTestGit(t, repo, "checkout", "-b", "feat/push-test", "main")
 		writeTestFile(t, filepath.Join(repo, "feat.go"), "package main\nfunc feat() {}\n", 0o644)
 		runTestGit(t, repo, "add", "feat.go")
 		runTestGit(t, repo, "commit", "-m", "feat commit")
-		featSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+		featSHA := testutil.HeadOIDPureFS(t, repo)
 
 		// 1. Force-push blocked (otherSHA is not an ancestor of featSHA).
 		forceStdin := strings.NewReader("refs/heads/feat/push-test " + featSHA + " refs/heads/feat/push-test " + otherSHA + "\n")
@@ -421,7 +421,7 @@ func TestGitHooksRunPreCommitPrePushAndCommitMsg(t *testing.T) {
 		writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n", 0o644)
 		runTestGit(t, repo, "add", "docs/findings.md")
 		runTestGit(t, repo, "commit", "-m", "update findings")
-		exemptSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+		exemptSHA := testutil.HeadOIDPureFS(t, repo)
 		exemptStdin := "refs/heads/feat/exempt-only " + exemptSHA + " refs/heads/feat/exempt-only " + zeroOID + "\n"
 		resExempt, err := RunGitHook(ctx, repo, "pre-push", nil, strings.NewReader(exemptStdin), GitHookOptions{HomeDir: home, Env: env})
 		if err != nil || resExempt.Blocked || !resExempt.OK {
@@ -433,7 +433,7 @@ func TestGitHooksRunPreCommitPrePushAndCommitMsg(t *testing.T) {
 		writeTestFile(t, filepath.Join(repo, "feat2.go"), "package main\nfunc feat2() {}\n", 0o644)
 		runTestGit(t, repo, "add", "feat2.go")
 		runTestGit(t, repo, "commit", "-m", "second feat commit")
-		feat2SHA := runTestGit(t, repo, "rev-parse", "HEAD")
+		feat2SHA := testutil.HeadOIDPureFS(t, repo)
 		everyCfg := *cfg
 		everyCfg.Git.PushPolicy = "every-commit"
 		feat2Stdin := "refs/heads/feat/push-test " + feat2SHA + " refs/heads/feat/push-test " + zeroOID + "\n"
@@ -464,7 +464,7 @@ func TestGitHooksRunPreCommitPrePushAndCommitMsg(t *testing.T) {
 		}
 		stampCurrent := func() string {
 			t.Helper()
-			sha := runTestGit(t, repo, "rev-parse", "HEAD")
+			sha := testutil.HeadOIDPureFS(t, repo)
 			treeHash, zeroExit, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "main", sha, cfg)
 			if err != nil || zeroExit {
 				t.Fatalf("ComputeNonExemptTreeHash = (%q, %v, %v)", treeHash, zeroExit, err)
@@ -498,7 +498,7 @@ func TestGitHooksRunPreCommitPrePushAndCommitMsg(t *testing.T) {
 			writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), doc, 0o644)
 			runTestGit(t, repo, "add", "docs/findings.md")
 			runTestGit(t, repo, "commit", "-m", "update findings")
-			return runTestGit(t, repo, "rev-parse", "HEAD")
+			return testutil.HeadOIDPureFS(t, repo)
 		}
 
 		// Stamp the non-exempt code change once (subsequent exempt docs/findings.md edits keep the same non_exempt_tree_hash!).
@@ -595,7 +595,7 @@ func TestGitHooksRunPreCommitPrePushAndCommitMsg(t *testing.T) {
 		}
 		runTestGit(t, repo, "add", "docs/findings.md")
 		runTestGit(t, repo, "commit", "-m", "clear active findings and complete branch")
-		shaClean := runTestGit(t, repo, "rev-parse", "HEAD")
+		shaClean := testutil.HeadOIDPureFS(t, repo)
 		resClean, err := RunGitHook(ctx, repo, "pre-push", nil, strings.NewReader("refs/heads/feat/hygiene-push "+shaClean+" refs/heads/feat/hygiene-push "+zeroOID+"\n"), GitHookOptions{HomeDir: home, Env: env})
 		if err != nil || resClean.Blocked || !resClean.OK {
 			t.Fatalf("expected cleared+Dropped+completed pre-push to PASS, got (%+v, %v)", resClean, err)
@@ -651,7 +651,7 @@ check_doc_readers = false
 				"| `PB-1` | Fixed | Fixed bug |\n| `PB-2` | Open Follow-Up | Later |\n", 0o644)
 		runTestGit(t, pbRepo, "add", ".")
 		runTestGit(t, pbRepo, "commit", "-m", "pb commit")
-		pbSHA := runTestGit(t, pbRepo, "rev-parse", "HEAD")
+		pbSHA := testutil.HeadOIDPureFS(t, pbRepo)
 		pbCfg, err := config.Load(ctx, pbRepo, config.LoadOptions{HomeDir: pbHome, Env: pbEnv})
 		if err != nil {
 			t.Fatalf("pb config.Load: %v", err)
@@ -688,7 +688,7 @@ check_doc_readers = false
 			"# Findings & Sweep Log\n\n## Current Branch Overview\n\n| Branch | Status |\n| --- | --- |\n| `chore/exempt-findings-only` | In progress |\n", 0o644)
 		runTestGit(t, repo, "add", "docs/findings.md")
 		runTestGit(t, repo, "commit", "-m", "exempt-only findings chore")
-		exemptSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+		exemptSHA := testutil.HeadOIDPureFS(t, repo)
 		resExempt, err := RunGitHook(ctx, repo, "pre-push", nil, strings.NewReader("refs/heads/chore/exempt-findings-only "+exemptSHA+" refs/heads/chore/exempt-findings-only "+zeroOID+"\n"), GitHookOptions{HomeDir: home, Env: env})
 		if err != nil || resExempt.Blocked || !resExempt.OK {
 			t.Fatalf("expected exempt-only zero_change_exit push to PASS, got (%+v, %v)", resExempt, err)
@@ -759,7 +759,7 @@ check_doc_readers = false
 				"## Completed Branches\n\n| Branch | Completed | Summary |\n| --- | --- | --- |\n| `feat/done` | Dec 22, 2026 | Clean |\n", 0o644)
 		runTestGit(t, repo, "add", ".")
 		runTestGit(t, repo, "commit", "-m", "feat done")
-		doneSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+		doneSHA := testutil.HeadOIDPureFS(t, repo)
 		stampSHA(repo, home, env, cfg, doneSHA)
 
 		// Branch B: feat/uncompleted (stamped code change, but Open/uncompleted findings.md).
@@ -772,7 +772,7 @@ check_doc_readers = false
 				"| `D-MAIN-KEEP` | Dropped | — | Dropped | Intentional baseline |\n", 0o644)
 		runTestGit(t, repo, "add", ".")
 		runTestGit(t, repo, "commit", "-m", "feat uncompleted")
-		uncompSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+		uncompSHA := testutil.HeadOIDPureFS(t, repo)
 		stampSHA(repo, home, env, cfg, uncompSHA)
 
 		// Branch C: chore/exempt-clean (exempt-only change, uncompleted, preserves D-MAIN-KEEP).
@@ -783,7 +783,7 @@ check_doc_readers = false
 				"| `D-MAIN-KEEP` | Dropped | — | Dropped | Intentional baseline |\n", 0o644)
 		runTestGit(t, repo, "add", "docs/findings.md")
 		runTestGit(t, repo, "commit", "-m", "exempt clean")
-		exemptCleanSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+		exemptCleanSHA := testutil.HeadOIDPureFS(t, repo)
 
 		// Branch D: chore/exempt-del-drop (exempt-only change that DELETES committed D-MAIN-KEEP).
 		runTestGit(t, repo, "checkout", "-b", "chore/exempt-del-drop", "main")
@@ -792,7 +792,7 @@ check_doc_readers = false
 				"## Active Branch Steps & Kept Findings\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n| — | — | — | — | None |\n", 0o644)
 		runTestGit(t, repo, "add", "docs/findings.md")
 		runTestGit(t, repo, "commit", "-m", "exempt delete dropped row")
-		exemptDelDropSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+		exemptDelDropSHA := testutil.HeadOIDPureFS(t, repo)
 
 		// 1. Detached HEAD push (`HEAD:refs/heads/feat/uncompleted` and empty stdin detached HEAD) fails findings_hygiene.
 		runTestGit(t, repo, "checkout", "--detach", uncompSHA)
@@ -865,7 +865,7 @@ check_doc_readers = false
 		symOID := runTestGit(t, repo, "hash-object", "-w", symTarget)
 		runTestGit(t, repo, "update-index", "--add", "--cacheinfo", "120000,"+symOID+",docs/findings.md")
 		runTestGit(t, repo, "commit", "-m", "commit symlink findings")
-		symPushSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+		symPushSHA := testutil.HeadOIDPureFS(t, repo)
 		stampSHA(repo, home, env, cfg, symPushSHA)
 		runTestGit(t, repo, "checkout", "-f", "feat/done")
 		resSym, err := RunGitHook(ctx, repo, "pre-push", nil, strings.NewReader("refs/heads/feat/sym-push "+symPushSHA+" refs/heads/feat/sym-push "+zeroOID+"\n"), GitHookOptions{HomeDir: home, Env: env})
@@ -934,7 +934,7 @@ check_doc_readers = false
 				"## Kept Findings\n\n| ID | Status | Summary |\n| --- | --- | --- |\n| `PB-1` | Fixed | Fixed |\n", 0o644)
 		runTestGit(t, pbRepo, "add", ".")
 		runTestGit(t, pbRepo, "commit", "-m", "pb done")
-		pbDoneSHA := runTestGit(t, pbRepo, "rev-parse", "HEAD")
+		pbDoneSHA := testutil.HeadOIDPureFS(t, pbRepo)
 		stampSHA(pbRepo, pbHome, pbEnv, pbCfg, pbDoneSHA)
 
 		runTestGit(t, pbRepo, "checkout", "-b", "feat/pb-uncomp", "main")
@@ -944,7 +944,7 @@ check_doc_readers = false
 				"## Kept Findings\n\n| ID | Status | Summary |\n| --- | --- | --- |\n| `PB-OPEN` | Open | Open |\n", 0o644)
 		runTestGit(t, pbRepo, "add", ".")
 		runTestGit(t, pbRepo, "commit", "-m", "pb uncomp")
-		pbUncompSHA := runTestGit(t, pbRepo, "rev-parse", "HEAD")
+		pbUncompSHA := testutil.HeadOIDPureFS(t, pbRepo)
 		stampSHA(pbRepo, pbHome, pbEnv, pbCfg, pbUncompSHA)
 
 		runTestGit(t, pbRepo, "checkout", "feat/pb-done")
@@ -962,7 +962,7 @@ check_doc_readers = false
 	t.Run("CommitMsgChecksAndExcludedMode", func(t *testing.T) {
 		t.Parallel()
 		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-		runTestGit(t, repo, "checkout", "-b", "feat/msg-check")
+		testutil.SetBranchPureFS(t, repo, "feat/msg-check")
 		writeTestFile(t, filepath.Join(repo, "work.go"), "package main\nfunc work() {}\n", 0o644)
 		runTestGit(t, repo, "add", "work.go")
 		runTestGit(t, repo, "commit", "-m", "add work")
@@ -1245,7 +1245,7 @@ func TestHooksCompactReminderAndHarnessInstall(t *testing.T) {
 	t.Run("CompactReminderProjectGlobalExcludedAndLiveState", func(t *testing.T) {
 		t.Parallel()
 		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-		runTestGit(t, repo, "checkout", "-b", "feat/compact-state")
+		testutil.SetBranchPureFS(t, repo, "feat/compact-state")
 		writeTestFile(t, filepath.Join(repo, "feat.go"), "package main\nfunc c() {}\n", 0o644)
 		writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n\n## Current Branch\n\n| Branch | Status |\n|---|---|\n| `feat/compact-state` | In progress |\n\n## Active Findings\n\n| ID | Triage | Bar | Status | Summary |\n|---|---|---|---|---|\n| F-1 | Keep | Bug | Open | Example open finding |\n", 0o644)
 		runTestGit(t, repo, "add", ".")

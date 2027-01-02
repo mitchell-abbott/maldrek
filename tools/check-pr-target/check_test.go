@@ -13,6 +13,7 @@ import (
 )
 
 func TestIsNonReleasablePathClassification(t *testing.T) {
+	t.Parallel()
 	nonReleasableCases := []string{
 		".github/workflows/ci.yml",
 		".github/workflows/release.yml",
@@ -103,6 +104,7 @@ func TestIsNonReleasablePathClassification(t *testing.T) {
 }
 
 func TestMainUnconditionallyBlocksSameRepoReleaseNextAndForkSpoofing(t *testing.T) {
+	t.Parallel()
 	// Same-repo release/next -> main (case-insensitive trimmed repos) is unconditionally blocked,
 	// even with allow-main or hotfix override labels.
 	overrideSets := [][]string{
@@ -217,6 +219,7 @@ func TestMainUnconditionallyBlocksSameRepoReleaseNextAndForkSpoofing(t *testing.
 }
 
 func TestMainBlocksReleasableFilesIncludingReadmeWithoutOverride(t *testing.T) {
+	t.Parallel()
 	blockedReadme := EvaluatePRTarget(EvalRequest{
 		BaseRef:  "main",
 		HeadRef:  "docs/update-readme",
@@ -256,6 +259,7 @@ func TestMainBlocksReleasableFilesIncludingReadmeWithoutOverride(t *testing.T) {
 }
 
 func TestMainAllowsOverrideLabelsCaseInsensitively(t *testing.T) {
+	t.Parallel()
 	cases := []string{
 		`["allow-main"]`,
 		`["HOTFIX"]`,
@@ -286,6 +290,7 @@ func TestMainAllowsOverrideLabelsCaseInsensitively(t *testing.T) {
 }
 
 func TestReleaseNextRequiresReleasableFileOrOverrideOrEmpty(t *testing.T) {
+	t.Parallel()
 	// Mixed releasable + non-releasable passes on release/next.
 	mixed := EvaluatePRTarget(EvalRequest{
 		BaseRef:  "release/next",
@@ -346,6 +351,7 @@ func TestReleaseNextRequiresReleasableFileOrOverrideOrEmpty(t *testing.T) {
 }
 
 func TestCopilotInstructionsReleasableWhileWorkflowsNonReleasable(t *testing.T) {
+	t.Parallel()
 	for _, copilotPath := range []string{
 		".github/copilot-instructions.md",
 		".github/instructions/maldrek.instructions.md",
@@ -400,6 +406,7 @@ func TestCopilotInstructionsReleasableWhileWorkflowsNonReleasable(t *testing.T) 
 }
 
 func TestRenamedReleasablePreviousFilenameCaught(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	filesJSON := filepath.Join(tmpDir, "pr_files.json")
 	content := `[{"filename": "tools/moved_helper.go", "previous_filename": "internal/cli/moved_helper.go"}]`
@@ -435,6 +442,7 @@ func TestRenamedReleasablePreviousFilenameCaught(t *testing.T) {
 }
 
 func TestFilesJSONFileSupportsStringsObjectsAndPaginatedSlurp(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 
 	// 1. Plain string array + exact JSON schema keys check + non-null empty arrays.
@@ -523,6 +531,7 @@ func TestFilesJSONFileSupportsStringsObjectsAndPaginatedSlurp(t *testing.T) {
 }
 
 func TestNonGuardedBaseBranchAlwaysPasses(t *testing.T) {
+	t.Parallel()
 	for _, files := range [][]string{{"cmd/maldrek/main.go"}, {".github/workflows/ci.yml"}} {
 		res := EvaluatePRTarget(EvalRequest{
 			BaseRef:  "feat/epic-branch",
@@ -538,6 +547,7 @@ func TestNonGuardedBaseBranchAlwaysPasses(t *testing.T) {
 }
 
 func TestInvalidCLIAndJSONInputsExitCleanly(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 
 	// Invalid --labels-json
@@ -660,6 +670,7 @@ func TestInvalidCLIAndJSONInputsExitCleanly(t *testing.T) {
 }
 
 func TestRequireChangelogGateAndRecommendedFields(t *testing.T) {
+	t.Parallel()
 	// 1. Default (RequireChangelog=false) allows releasable PR on release/next without CHANGELOG.md.
 	noGate := EvaluatePRTarget(EvalRequest{
 		BaseRef:  "release/next",
@@ -868,9 +879,10 @@ func initTempGitRepo(t testing.TB) string {
 }
 
 func TestFromGitDiffLocalClassifierAndPolicyEvaluation(t *testing.T) {
+	t.Parallel()
 	t.Run("ReleasableDiffRecommendsReleaseNext", func(t *testing.T) {
 		repo := initTempGitRepo(t)
-		runTestGit(t, repo, "checkout", "-b", "feat/releasable")
+		testutil.SetBranchPureFS(t, repo, "feat/releasable")
 		writeTestFile(t, repo, "cmd/maldrek/feature.go", "package main\n")
 		runTestGit(t, repo, "add", "cmd/maldrek/feature.go")
 		runTestGit(t, repo, "commit", "-m", "add releasable file")
@@ -935,7 +947,7 @@ func TestFromGitDiffLocalClassifierAndPolicyEvaluation(t *testing.T) {
 
 	t.Run("NonReleasableDiffRecommendsMain", func(t *testing.T) {
 		repo := initTempGitRepo(t)
-		runTestGit(t, repo, "checkout", "-b", "chore/ci-only")
+		testutil.SetBranchPureFS(t, repo, "chore/ci-only")
 		writeTestFile(t, repo, ".github/workflows/ci.yml", "name: CI updated\n")
 		writeTestFile(t, repo, "docs/nits/ci.md", "# Nits\n")
 		runTestGit(t, repo, "add", ".")
@@ -973,7 +985,7 @@ func TestFromGitDiffLocalClassifierAndPolicyEvaluation(t *testing.T) {
 
 	t.Run("RenameReleasableToNonReleasableCapturesBothPaths", func(t *testing.T) {
 		repo := initTempGitRepo(t)
-		runTestGit(t, repo, "checkout", "-b", "refactor/move-helper")
+		testutil.SetBranchPureFS(t, repo, "refactor/move-helper")
 		if err := os.MkdirAll(filepath.Join(repo, "tools"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -1040,7 +1052,7 @@ func TestFromGitDiffLocalClassifierAndPolicyEvaluation(t *testing.T) {
 
 	t.Run("CombinedFromGitDiffBaseRefAndRequireChangelog", func(t *testing.T) {
 		repo := initTempGitRepo(t)
-		runTestGit(t, repo, "checkout", "-b", "feat/combined")
+		testutil.SetBranchPureFS(t, repo, "feat/combined")
 		writeTestFile(t, repo, "internal/cli/combined.go", "package cli\n")
 		runTestGit(t, repo, "add", "internal/cli/combined.go")
 		runTestGit(t, repo, "commit", "-m", "add combined feature")
@@ -1120,7 +1132,7 @@ func TestFromGitDiffLocalClassifierAndPolicyEvaluation(t *testing.T) {
 
 	t.Run("LocalReleaseNextToMainUnconditionallyBlocked", func(t *testing.T) {
 		repo := initTempGitRepo(t)
-		runTestGit(t, repo, "checkout", "-b", "release/next")
+		testutil.SetBranchPureFS(t, repo, "release/next")
 		// Start with ONLY a non-releasable commit on local release/next.
 		writeTestFile(t, repo, ".github/workflows/ci.yml", "name: CI on release/next\n")
 		runTestGit(t, repo, "add", ".github/workflows/ci.yml")

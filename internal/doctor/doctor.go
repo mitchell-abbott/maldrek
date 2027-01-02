@@ -1709,8 +1709,8 @@ func CheckGitHygieneWithOptions(ctx context.Context, repoRoot string, cfg *confi
 	if pre != nil && pre.Known {
 		inGitRepo = pre.InGitRepo
 	} else {
-		topRes, topErr := gitutil.RunGit(ctx, repoRoot, "rev-parse", "--show-toplevel")
-		inGitRepo = topErr == nil && strings.TrimSpace(topRes.Stdout) != ""
+		_, topErr := gitutil.RepoRoot(ctx, repoRoot)
+		inGitRepo = topErr == nil
 	}
 	if !inGitRepo {
 		if cfg.Mode == config.ModeGlobal {
@@ -1779,9 +1779,8 @@ func CheckGitHygieneWithOptions(ctx context.Context, repoRoot string, cfg *confi
 	if pre != nil && pre.Branch != "" {
 		branch = pre.Branch
 	} else {
-		branchRes, branchErr := gitutil.RunGit(ctx, repoRoot, "rev-parse", "--abbrev-ref", "HEAD")
-		if branchErr == nil {
-			branch = strings.TrimSpace(branchRes.Stdout)
+		if b, branchErr := gitutil.CurrentBranch(ctx, repoRoot); branchErr == nil {
+			branch = strings.TrimSpace(b)
 		}
 	}
 

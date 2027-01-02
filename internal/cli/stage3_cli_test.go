@@ -11,6 +11,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
 	"github.com/mitchell-abbott/maldrek/v3/internal/testparsers"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func writeFixtureFile(t *testing.T, root, rel, body string) {
@@ -479,7 +480,7 @@ func TestCLIFindingsRecordAndListRealCasesOnly(t *testing.T) {
 	initGitFixture(t, repo, "main")
 	runGitFixture(t, repo, "add", ".")
 	runGitFixture(t, repo, "commit", "-m", "init")
-	runGitFixture(t, repo, "checkout", "-b", "feat/cli-rco")
+	testutil.SetBranchPureFS(t, repo, "feat/cli-rco")
 
 	// 1. Mutual exclusion & empty-flag rejection exit 1.
 	for _, tc := range []struct {
@@ -582,7 +583,7 @@ func TestCheckTestsScaffoldWriteCorruptProtectedApprovalSurfacesError(t *testing
 	initGitFixture(t, repo, "main")
 	runGitFixture(t, repo, "add", ".")
 	runGitFixture(t, repo, "commit", "-m", "init")
-	runGitFixture(t, repo, "checkout", "-b", "feat/corrupt-approval")
+	testutil.SetBranchPureFS(t, repo, "feat/corrupt-approval")
 
 	approvalPath, _, err := sweepreceipt.GrantBranchProtectedApproval(
 		repo,

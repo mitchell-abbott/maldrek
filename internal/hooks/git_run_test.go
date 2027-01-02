@@ -76,7 +76,7 @@ func TestHooksGitRunHardeningRegressions(t *testing.T) {
 		strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
 			"\n[maldrek.workflow]\nstate_machine = \"off\"\n"
 		repo, home, env := initTestGitRepo(t, strictTOML)
-		baseSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+		baseSHA := testutil.HeadOIDPureFS(t, repo)
 
 		// Empty stdin on default branch blocks direct default-branch push.
 		resMainEmpty, err := RunGitHook(ctx, repo, "pre-push", nil, strings.NewReader(""), GitHookOptions{HomeDir: home, Env: env})
@@ -88,18 +88,18 @@ func TestHooksGitRunHardeningRegressions(t *testing.T) {
 		}
 
 		// Diverging branch for force-push tests.
-		runTestGit(t, repo, "checkout", "-b", "other-diverge")
+		testutil.SetBranchPureFS(t, repo, "other-diverge")
 		writeTestFile(t, filepath.Join(repo, "diverge.go"), "package main\nfunc diverge() {}\n", 0o644)
 		runTestGit(t, repo, "add", "diverge.go")
 		runTestGit(t, repo, "commit", "-m", "diverge commit")
-		otherSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+		otherSHA := testutil.HeadOIDPureFS(t, repo)
 
 		// Feature branch with un-swept code commit.
 		runTestGit(t, repo, "checkout", "-b", "feat/push-hardening", "main")
 		writeTestFile(t, filepath.Join(repo, "hardening.go"), "package main\nfunc harden() {}\n", 0o644)
 		runTestGit(t, repo, "add", "hardening.go")
 		runTestGit(t, repo, "commit", "-m", "add hardening")
-		featSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+		featSHA := testutil.HeadOIDPureFS(t, repo)
 		zeroOID := strings.Repeat("0", 40)
 
 		// 1. Empty stdin (both nil and empty reader) fails closed on un-swept HEAD (Hard Ban #2).
@@ -219,7 +219,7 @@ func TestHooksGitRunHardeningRegressions(t *testing.T) {
 		}
 		runTestGit(t, repo, "add", ".")
 		runTestGit(t, repo, "commit", "-m", "sync AGENTS.md")
-		runTestGit(t, repo, "checkout", "-b", "feat/rename-guard")
+		testutil.SetBranchPureFS(t, repo, "feat/rename-guard")
 
 		// 1. git mv AGENTS.md AGENTS_moved.md must trigger repo_sync FAIL via --no-renames D+A emission.
 		runTestGit(t, repo, "mv", "AGENTS.md", "AGENTS_moved.md")
@@ -315,7 +315,7 @@ func TestHooksGitRunHardeningRegressions(t *testing.T) {
 
 		// 2. Delegated receipt integrity under STEWARDKIT_REQUIRE_FIX_VERIFY=1 in a real git repo.
 		repo, home, _ := initTestGitRepo(t, minimalProjectTOML)
-		runTestGit(t, repo, "checkout", "-b", "feat/commit-msg-receipt")
+		testutil.SetBranchPureFS(t, repo, "feat/commit-msg-receipt")
 		writeTestFile(t, filepath.Join(repo, "fix.go"), "package main\nfunc fix() {}\n", 0o644)
 		runTestGit(t, repo, "add", "fix.go")
 		runTestGit(t, repo, "commit", "-m", "round 2 fix")
@@ -456,7 +456,7 @@ func TestHooksGitRunHardeningRegressions(t *testing.T) {
 		runGit("config", "core.ignorecase", "true")
 		runGit("branch", "-m", "main", "main_tmp")
 		runGit("branch", "-m", "main_tmp", "MAIN")
-		headSHA := runGit("rev-parse", "HEAD")
+		headSHA := testutil.HeadOIDPureFS(t, repo)
 
 		// 1. pre-commit on MAIN must block default_branch under core.ignorecase=true.
 		if err := os.WriteFile(filepath.Join(repo, "ok.go"), []byte("package app\n"), 0o644); err != nil {
@@ -495,7 +495,7 @@ func TestHooksGitRunHardeningRegressions(t *testing.T) {
 		}
 
 		// 3. Switching to a feature branch feat/ok passes default_branch on pre-commit and default_branch_push on pre-push.
-		runGit("checkout", "-b", "feat/ok")
+		testutil.SetBranchPureFS(t, repo, "feat/ok")
 		pcFeatRes, err := RunGitHook(ctx, repo, "pre-commit", nil, nil, GitHookOptions{
 			HomeDir: home,
 			Env:     env,
@@ -534,15 +534,15 @@ func TestHooksGitRunHardeningRegressions(t *testing.T) {
 		}
 
 		runGit("config", "core.ignorecase", "true")
-		runGit("checkout", "-b", "release/next")
-		baseSHA := runGit("rev-parse", "HEAD")
-		runGit("checkout", "-b", "feat/unswept")
+		testutil.SetBranchPureFS(t, repo, "release/next")
+		baseSHA := testutil.HeadOIDPureFS(t, repo)
+		testutil.SetBranchPureFS(t, repo, "feat/unswept")
 		if err := os.WriteFile(filepath.Join(repo, "unswept.go"), []byte("package app\n\nfunc Unswept() int { return 1 }\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		runGit("add", "unswept.go")
 		runGit("commit", "-m", "unswept feature commit")
-		headSHA := runGit("rev-parse", "HEAD")
+		headSHA := testutil.HeadOIDPureFS(t, repo)
 		zeroOID := strings.Repeat("0", 40)
 
 		// 1. Pushing refs/HEADS/feat/unswept under core.ignorecase=true MUST fail sweep_receipt (Hard Ban #2).
@@ -723,7 +723,7 @@ func TestGitHooksRunRollingReleaseBaseRefOverride(t *testing.T) {
 
 	// Commit wave.go on feat/wave for pre-push and commit-msg checks.
 	runTestGit(t, repo, "commit", "-m", "feat: wave change")
-	featSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+	featSHA := testutil.HeadOIDPureFS(t, repo)
 	zeroOID := strings.Repeat("0", 40)
 
 	// 3. pre-commit on main with STEWARDKIT_BASE_REF=release/next STILL blocks default_branch.
@@ -1007,7 +1007,7 @@ func TestGitHooksRunRollingReleaseBaseRefOverride(t *testing.T) {
 		// (normalizing in-subpath paths to repo-relative when matched, and still catching out-of-subpath
 		// staged secrets in sibling monorepo directories so they are never committed silently).
 		monoRepo, _, _ := initTestGitRepo(t, minimalProjectTOML)
-		runTestGit(t, monoRepo, "checkout", "-b", "feat/sec4-ci-mono")
+		testutil.SetBranchPureFS(t, monoRepo, "feat/sec4-ci-mono")
 		runTestGit(t, monoRepo, "config", "core.ignorecase", "true")
 		synthTok := "ghp_" + strings.Repeat("aB1cD2eF3gH4", 3)
 		writeTestFile(t, filepath.Join(monoRepo, "SERVICES", "API", "secret.go"), "package api\nconst t = \""+synthTok+"\"\n", 0o644)
@@ -1088,7 +1088,7 @@ func TestPreCommitAutoFixVerifyReceiptProfiles(t *testing.T) {
 			writeTestFile(t, filepath.Join(repo, "app.go"), "package main\nfunc f() int { return 1 }\n", 0o644)
 			runTestGit(t, repo, "add", "app.go")
 			runTestGit(t, repo, "commit", "-m", "initial feature commit")
-			headSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+			headSHA := testutil.HeadOIDPureFS(t, repo)
 
 			// R4-F9: before any receipt exists for HEAD, pre-commit skips fix_verify_receipt cleanly.
 			writeTestFile(t, filepath.Join(repo, "app.go"), "package main\nfunc f() int { return 2 }\n", 0o644)
@@ -1192,7 +1192,7 @@ func TestRunGitHook_PreCommitFixVerifyFailClosedSEC1(t *testing.T) {
 		writeTestFile(t, filepath.Join(repo, "app.go"), "package main\nfunc f() int { return 1 }\n", 0o644)
 		runTestGit(t, repo, "add", "app.go")
 		runTestGit(t, repo, "commit", "-m", "initial feature commit")
-		headSHA = runTestGit(t, repo, "rev-parse", "HEAD")
+		headSHA = testutil.HeadOIDPureFS(t, repo)
 
 		var zeroExit bool
 		treeHash, zeroExit, err = sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
@@ -1379,7 +1379,7 @@ func TestMergeBaseExecFailureFailsClosedAndUnrelatedHistoryFallsBack(t *testing.
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
 	}
-	headSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	headSHA := testutil.HeadOIDPureFS(t, repo)
 
 	// Cancelled context fails closed immediately.
 	cancelCtx, cancel := context.WithCancel(ctx)
@@ -1396,7 +1396,7 @@ func TestMergeBaseExecFailureFailsClosedAndUnrelatedHistoryFallsBack(t *testing.
 	writeTestFile(t, filepath.Join(repo, "orphan.txt"), "hello\n", 0o644)
 	runTestGit(t, repo, "add", "orphan.txt")
 	runTestGit(t, repo, "commit", "-m", "orphan commit")
-	orphanSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	orphanSHA := testutil.HeadOIDPureFS(t, repo)
 	mainSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "main"))
 
 	preGit := buildPreCommitPreResolvedGit(ctx, repo, "", "main", orphanSHA, false)
@@ -1421,7 +1421,7 @@ func TestPreCommitFixVerifySkipsDirectMergeOnDefaultBranch(t *testing.T) {
 
 	// Switch to default branch main (direct-merge commit context).
 	runTestGit(t, repo, "checkout", "main")
-	headSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	headSHA := testutil.HeadOIDPureFS(t, repo)
 
 	fv := checkPreCommitFixVerifyReceipt(
 		ctx, repo, repo, "", "main", headSHA,
@@ -1464,11 +1464,11 @@ func TestPrePushSweepReceiptAllowsPushingFeatureBranchFromMain(t *testing.T) {
 	cfg.Workflow.SweepGate = "enforce"
 
 	// Create clean feature branch with valid receipt.
-	runTestGit(t, repo, "checkout", "-b", "feat/clean")
+	testutil.SetBranchPureFS(t, repo, "feat/clean")
 	writeTestFile(t, filepath.Join(repo, "clean.go"), "package clean\n", 0o644)
 	runTestGit(t, repo, "add", "clean.go")
 	runTestGit(t, repo, "commit", "-m", "feat: clean")
-	featSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	featSHA := testutil.HeadOIDPureFS(t, repo)
 	stampCleanFeatureReceipt(t, ctx, repo, home, env, cfg, featSHA)
 
 	// Switch back to main and simulate pushing refs/heads/feat/clean.
@@ -1504,14 +1504,14 @@ func TestPrePushLocalDefaultBranchSweepAndFindingsParity(t *testing.T) {
 		writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n\n## Dropped Findings\n\n| ID | Status | Reason |\n| --- | --- | --- |\n| `DROP-1` | Dropped | kept dropped row |\n", 0o644)
 		runTestGit(t, repo, "add", "docs/findings.md")
 		runTestGit(t, repo, "commit", "-m", "chore: seed findings")
-		baseSHA = strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+		baseSHA = testutil.HeadOIDPureFS(t, repo)
 		if strings.HasPrefix(defaultBranch, "origin/") {
 			runTestGit(t, repo, "update-ref", "refs/remotes/"+defaultBranch, baseSHA)
 		}
 		writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc V() int { return 2 }\n", 0o644)
 		runTestGit(t, repo, "add", "app.go")
 		runTestGit(t, repo, "commit", "-m", "feat: advance main")
-		tipSHA = strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+		tipSHA = testutil.HeadOIDPureFS(t, repo)
 		var err error
 		cfg, err = config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
 		if err != nil {
@@ -1583,7 +1583,7 @@ func TestPrePushLocalDefaultBranchSweepAndFindingsParity(t *testing.T) {
 			writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n", 0o644)
 			runTestGit(t, repo, "add", "docs/findings.md")
 			runTestGit(t, repo, "commit", "-m", "chore: drop committed dropped row")
-			badFindingsSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+			badFindingsSHA := testutil.HeadOIDPureFS(t, repo)
 			badUpdate := prePushUpdate{LocalRef: "refs/heads/main", LocalSHA: badFindingsSHA, RemoteRef: "refs/heads/main", RemoteSHA: baseSHA}
 			badMeta := map[string]prePushBranchMeta{
 				strings.ToLower(badFindingsSHA): {resolvedDiffBase: baseSHA},
@@ -1605,7 +1605,7 @@ func TestPrePushLocalDefaultBranchSweepAndFindingsParity(t *testing.T) {
 			writeTestFile(t, filepath.Join(repo, "unswept.go"), "package unswept\n", 0o644)
 			runTestGit(t, repo, "add", "unswept.go")
 			runTestGit(t, repo, "commit", "-m", "feat: unswept")
-			featSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+			featSHA := testutil.HeadOIDPureFS(t, repo)
 			runTestGit(t, repo, "checkout", "main")
 
 			// Negative: feat/unswept:refs/heads/main blocked by sweep_receipt, findings_hygiene, workflow_state.
@@ -1755,14 +1755,14 @@ func TestPrePushDefaultToFeatureBypassAndMultiRefKeyIsolation(t *testing.T) {
 		writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n", 0o644)
 		runTestGit(t, repo, "add", "docs/findings.md")
 		runTestGit(t, repo, "commit", "-m", "chore: seed findings")
-		baseSHA = strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+		baseSHA = testutil.HeadOIDPureFS(t, repo)
 		if strings.HasPrefix(defaultBranch, "origin/") {
 			runTestGit(t, repo, "update-ref", "refs/remotes/"+defaultBranch, baseSHA)
 		}
 		writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc V() int { return 2 }\n", 0o644)
 		runTestGit(t, repo, "add", "app.go")
 		runTestGit(t, repo, "commit", "-m", "feat: advance main")
-		tipSHA = strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+		tipSHA = testutil.HeadOIDPureFS(t, repo)
 		var err error
 		cfg, err = config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
 		if err != nil {
@@ -1878,19 +1878,19 @@ func TestPrePushPreCommitEnvUnsetLocalBranchFailClosed(t *testing.T) {
 	writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n", 0o644)
 	runTestGit(t, repo, "add", "docs/findings.md")
 	runTestGit(t, repo, "commit", "-m", "chore: seed findings")
-	baseSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	baseSHA := testutil.HeadOIDPureFS(t, repo)
 	runTestGit(t, repo, "update-ref", "refs/remotes/origin/main", baseSHA)
 
 	writeTestFile(t, filepath.Join(repo, "main_advance.go"), "package main\n", 0o644)
 	runTestGit(t, repo, "add", "main_advance.go")
 	runTestGit(t, repo, "commit", "-m", "feat: advance main")
-	mainSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	mainSHA := testutil.HeadOIDPureFS(t, repo)
 
 	runTestGit(t, repo, "checkout", "-b", "feat/unswept", mainSHA)
 	writeTestFile(t, filepath.Join(repo, "feat.go"), "package feat\n", 0o644)
 	runTestGit(t, repo, "add", "feat.go")
 	runTestGit(t, repo, "commit", "-m", "feat: unswept")
-	featSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	featSHA := testutil.HeadOIDPureFS(t, repo)
 	runTestGit(t, repo, "tag", "v1", featSHA)
 
 	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
@@ -1936,11 +1936,11 @@ func TestPreCommitFixVerifyTriggeredByWorkflowRoundOrS5(t *testing.T) {
 	ctx := context.Background()
 	tomlText := "[maldrek]\nprofile = \"strict\"\n[maldrek.workflow]\nstate_machine = \"enforce\"\nfix_verify_mode = \"enforce\"\n[maldrek.bar]\nrequire_tests_doc_parity = false\n"
 	repo, home, env := initTestGitRepo(t, tomlText)
-	runTestGit(t, repo, "checkout", "-b", "feat/wf-fv")
+	testutil.SetBranchPureFS(t, repo, "feat/wf-fv")
 	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc A() int { return 1 }\n", 0o644)
 	runTestGit(t, repo, "add", "app.go")
 	runTestGit(t, repo, "commit", "-m", "feat: clean base")
-	headSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	headSHA := testutil.HeadOIDPureFS(t, repo)
 	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
@@ -2075,8 +2075,8 @@ func TestCheckPreCommitFixVerifyReceiptSkipShortCircuitsEarly(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-	runTestGit(t, repo, "checkout", "-b", "feat/skip-fv-early")
-	headSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	testutil.SetBranchPureFS(t, repo, "feat/skip-fv-early")
+	headSHA := testutil.HeadOIDPureFS(t, repo)
 
 	// Corrupt the workflow state JSON so evaluating wfErr would fail without early skip.
 	wfDir, err := sweepreceipt.ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
@@ -2121,7 +2121,7 @@ func TestCheckPrePushSweepReceiptAdvisoryAllFailureReturns(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-	headSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	headSHA := testutil.HeadOIDPureFS(t, repo)
 	cfg, err := config.DefaultConfigForProfile("strict")
 	if err != nil {
 		t.Fatal(err)
@@ -2150,11 +2150,11 @@ func TestCheckPrePushSweepReceiptAdvisoryAllFailureReturns(t *testing.T) {
 	}
 
 	// 3. len(receiptProblems) > 0
-	runTestGit(t, repo, "checkout", "-b", "feat/adv")
+	testutil.SetBranchPureFS(t, repo, "feat/adv")
 	writeTestFile(t, filepath.Join(repo, "adv.go"), "package main\n", 0o644)
 	runTestGit(t, repo, "add", "adv.go")
 	runTestGit(t, repo, "commit", "-m", "adv commit")
-	newSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	newSHA := testutil.HeadOIDPureFS(t, repo)
 	advUpdates := []prePushUpdate{{
 		LocalRef:  "refs/heads/feat/adv",
 		LocalSHA:  newSHA,
@@ -2173,13 +2173,13 @@ func TestCheckPrePushFindingsHygieneLazyMetaWhenSweepGateOff(t *testing.T) {
 	toml := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
 		"\n[maldrek.workflow]\nsweep_gate = \"off\"\nfindings_hygiene_mode = \"enforce\"\n"
 	repo, home, env := initTestGitRepo(t, toml)
-	runTestGit(t, repo, "checkout", "-b", "feat/lazy-meta")
+	testutil.SetBranchPureFS(t, repo, "feat/lazy-meta")
 
 	// Commit only an exempt file so zeroChangeExit is true when computed lazily.
 	writeTestFile(t, filepath.Join(repo, "docs", "nits", "note.md"), "# Note\n", 0o644)
 	runTestGit(t, repo, "add", "docs/nits/note.md")
 	runTestGit(t, repo, "commit", "-m", "exempt nit only")
-	exemptSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	exemptSHA := testutil.HeadOIDPureFS(t, repo)
 
 	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
 	if err != nil {
@@ -2215,16 +2215,16 @@ func TestPrePushWorkflowLockedBaseRefFallback(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-	runTestGit(t, repo, "checkout", "-b", "release/next")
+	testutil.SetBranchPureFS(t, repo, "release/next")
 	writeTestFile(t, filepath.Join(repo, "rel.go"), "package main\n", 0o644)
 	runTestGit(t, repo, "add", "rel.go")
 	runTestGit(t, repo, "commit", "-m", "release/next commit")
 
-	runTestGit(t, repo, "checkout", "-b", "feat/locked-push")
+	testutil.SetBranchPureFS(t, repo, "feat/locked-push")
 	writeTestFile(t, filepath.Join(repo, "feat.go"), "package main\n", 0o644)
 	runTestGit(t, repo, "add", "feat.go")
 	runTestGit(t, repo, "commit", "-m", "feature commit")
-	featSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	featSHA := testutil.HeadOIDPureFS(t, repo)
 
 	cfg, err := config.DefaultConfigForProfile("strict")
 	if err != nil {
@@ -2316,7 +2316,7 @@ func TestPrePushWorkflowLockedBaseRefFallback(t *testing.T) {
 func TestPrePushWorkflowStateBaseRefAndCaseInsensitiveMetaKey(t *testing.T) {
 	t.Parallel()
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-	sha := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	sha := testutil.HeadOIDPureFS(t, repo)
 	cfg, err := config.DefaultConfigForProfile("strict")
 	if err != nil {
 		t.Fatal(err)
@@ -2517,17 +2517,17 @@ func TestPrePushCheckBarUsesWorkflowBaseRefFallback(t *testing.T) {
 	runTestGit(t, repo, "commit", "-m", "chore: seed intent")
 
 	// Branch release/next edits protected docs/intent.md ahead of main.
-	runTestGit(t, repo, "checkout", "-b", "release/next")
+	testutil.SetBranchPureFS(t, repo, "release/next")
 	writeTestFile(t, filepath.Join(repo, "docs", "intent.md"), "# Intent v2\n", 0o644)
 	runTestGit(t, repo, "add", "docs/intent.md")
 	runTestGit(t, repo, "commit", "-m", "docs: update intent on release/next")
 
 	// Branch feat/bar-wf-base branches from release/next and adds a normal file only.
-	runTestGit(t, repo, "checkout", "-b", "feat/bar-wf-base")
+	testutil.SetBranchPureFS(t, repo, "feat/bar-wf-base")
 	writeTestFile(t, filepath.Join(repo, "feature.go"), "package main\nfunc Feature() int { return 1 }\n", 0o644)
 	runTestGit(t, repo, "add", "feature.go")
 	runTestGit(t, repo, "commit", "-m", "feat: add feature")
-	featSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	featSHA := testutil.HeadOIDPureFS(t, repo)
 
 	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
 	if err != nil {
@@ -2603,11 +2603,11 @@ func TestPreCommitAndPrePushDeduplicatedHotPaths(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-	runTestGit(t, repo, "checkout", "-b", "feat/hotpath-dedup")
+	testutil.SetBranchPureFS(t, repo, "feat/hotpath-dedup")
 	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc Hot() int { return 1 }\n", 0o644)
 	runTestGit(t, repo, "add", "app.go")
 	runTestGit(t, repo, "commit", "-m", "feat: base commit")
-	headSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	headSHA := testutil.HeadOIDPureFS(t, repo)
 
 	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
 	if err != nil {
@@ -2732,7 +2732,7 @@ func TestPreCommitAndPrePushDeduplicatedHotPaths(t *testing.T) {
 	// 4. Commit and run pre-push with pre-resolved branch + LazyCommittedDiff ResolvedGit.
 	seedWF(1, sweepreceipt.WorkflowPhaseS6)
 	runTestGit(t, repo, "commit", "-m", "feat: update hotpath")
-	tipSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	tipSHA := testutil.HeadOIDPureFS(t, repo)
 	stdin := strings.NewReader("refs/heads/feat/hotpath-dedup " + tipSHA + " refs/heads/feat/hotpath-dedup " + strings.Repeat("0", 40) + "\n")
 	ppRes, err := RunGitHook(ctx, repo, "pre-push", nil, stdin, GitHookOptions{HomeDir: home, Config: cfg, Env: env})
 	if err != nil {
@@ -2749,15 +2749,15 @@ func TestPreCommitAndPrePushDeduplicatedHotPaths(t *testing.T) {
 	// and fail closed when diffBase is unresolvable even while main exists.
 	t.Run("headReceiptHasFindingsOrTally_nil_preGit", func(t *testing.T) {
 		runTestGit(t, repo, "checkout", "main")
-		runTestGit(t, repo, "checkout", "-b", "release/next")
+		testutil.SetBranchPureFS(t, repo, "release/next")
 		writeTestFile(t, filepath.Join(repo, "rel.go"), "package app\nfunc Rel() int { return 1 }\n", 0o644)
 		runTestGit(t, repo, "add", "rel.go")
 		runTestGit(t, repo, "commit", "-m", "chore: release/next base")
-		runTestGit(t, repo, "checkout", "-b", "feat/rn-nil-pregit")
+		testutil.SetBranchPureFS(t, repo, "feat/rn-nil-pregit")
 		writeTestFile(t, filepath.Join(repo, "feat.go"), "package app\nfunc Feat() int { return 1 }\n", 0o644)
 		runTestGit(t, repo, "add", "feat.go")
 		runTestGit(t, repo, "commit", "-m", "feat: branch off release/next")
-		rnHead := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+		rnHead := testutil.HeadOIDPureFS(t, repo)
 
 		rnHash, rnZero, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "release/next", rnHead, cfg)
 		if err != nil || rnZero || rnHash == "" {
@@ -2830,14 +2830,14 @@ func TestPrePushHookFindingsHygieneRealCasesOnly(t *testing.T) {
 		"[maldrek.docs]\nintent = \"docs/intent.md\"\nfindings = \"docs/findings.md\"\n"
 
 	repo, home, env := initTestGitRepo(t, tomlCfg)
-	baseSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+	baseSHA := testutil.HeadOIDPureFS(t, repo)
 
-	runTestGit(t, repo, "checkout", "-b", "feat/pp-rco")
+	testutil.SetBranchPureFS(t, repo, "feat/pp-rco")
 	badLedger := "# Findings\n\n## Current Branch Overview\n\n| Branch | Started | Status | Next Gate |\n| --- | --- | --- | --- |\n| `feat/pp-rco` | Dec 30, 2026 | Active | Review |\n\n## Active Branch Steps & Kept Findings\n\n| ID | Status | Summary |\n| --- | --- | --- |\n| `F-BAD` | Open | Uncited active finding |\n"
 	writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), badLedger, 0o644)
 	runTestGit(t, repo, "add", "docs/findings.md")
 	runTestGit(t, repo, "commit", "-m", "add non-compliant ledger")
-	badSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+	badSHA := testutil.HeadOIDPureFS(t, repo)
 
 	pushStdin := func(sha string) *strings.Reader {
 		return strings.NewReader("refs/heads/feat/pp-rco " + sha + " refs/heads/feat/pp-rco " + baseSHA + "\n")
@@ -2860,7 +2860,7 @@ func TestPrePushHookFindingsHygieneRealCasesOnly(t *testing.T) {
 	writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), goodLedger, 0o644)
 	runTestGit(t, repo, "add", "docs/findings.md")
 	runTestGit(t, repo, "commit", "-m", "add guard invariant")
-	goodSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+	goodSHA := testutil.HeadOIDPureFS(t, repo)
 
 	resGood, err := RunGitHook(ctx, repo, "pre-push", nil, pushStdin(goodSHA), GitHookOptions{HomeDir: home, Env: env})
 	if err != nil {

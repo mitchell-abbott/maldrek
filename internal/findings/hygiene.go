@@ -629,9 +629,7 @@ func findDeletedCommittedDroppedIDsInternal(
 	}
 
 	if opts.PreResolvedGit == nil &&
-		os.Getenv("GIT_DIR") == "" &&
-		os.Getenv("GIT_WORK_TREE") == "" &&
-		os.Getenv("GIT_CEILING_DIRECTORIES") == "" &&
+		!gitutil.HasGitDirEnvOverride() &&
 		gitutil.FindGitRootPureFS(repoRoot) == "" {
 		return []string{}, 0, nil
 	}

@@ -266,12 +266,23 @@ func resolveEffectiveDefaultBranch(ctx context.Context, gitTop string, cfg *conf
 }
 
 func currentBranchOrUnborn(ctx context.Context, gitTop string) (string, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return "", fmt.Errorf("resolve current branch: %w", ctx.Err())
+	}
+	if _, err := gitutil.ResolveGitExecutable(); err != nil {
+		return "", fmt.Errorf("resolve current branch: %w", err)
+	}
 	branch, err := gitutil.CurrentBranch(ctx, gitTop)
 	if err == nil && branch != "" {
 		return branch, nil
 	}
 	if err != nil && (ctx.Err() != nil || errors.Is(err, exec.ErrNotFound) || errors.Is(err, gitutil.ErrOutputTooLarge)) {
 		return "", fmt.Errorf("resolve current branch: %w", err)
+	}
+	if !gitutil.HasGitDirEnvOverride() {
+		if _, pureBranch := gitutil.ResolveCurrentBranchPureFS(gitTop); pureBranch != "" {
+			return pureBranch, nil
+		}
 	}
 	// Unborn HEAD (before initial commit): read symbolic HEAD directly.
 	res, symErr := gitutil.RunGit(ctx, gitTop, "symbolic-ref", "--short", "HEAD")

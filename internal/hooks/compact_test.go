@@ -14,6 +14,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/mdutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func seedVerifiedCompactReceipt(
@@ -26,7 +27,7 @@ func seedVerifiedCompactReceipt(
 	agentSuffix string,
 ) {
 	t.Helper()
-	headSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+	headSHA := testutil.HeadOIDPureFS(t, repo)
 	treeHash, zeroChange, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
 	if err != nil || zeroChange {
 		t.Fatalf("ComputeNonExemptTreeHash(%s) = (%q, %v, %v)", agentSuffix, treeHash, zeroChange, err)
@@ -74,7 +75,7 @@ func TestHooksCompactReminderHardeningRegressions(t *testing.T) {
 	t.Run("HookSpecificOutputEnvelopeRedactionAndModeExcluded", func(t *testing.T) {
 		t.Parallel()
 		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-		runTestGit(t, repo, "checkout", "-b", "feat/hso-envelope")
+		testutil.SetBranchPureFS(t, repo, "feat/hso-envelope")
 		writeTestFile(t, filepath.Join(repo, "service.go"), "package main\nfunc svc() {}\n", 0o644)
 		writeTestFile(
 			t,
@@ -230,7 +231,7 @@ func TestHooksCompactReminderHardeningRegressions(t *testing.T) {
 		// 1. Backtick-bearing branch name: feat/`injected`
 		btRepo, btHome, btEnv := initTestGitRepo(t, minimalProjectTOML)
 		btBranch := "feat/`injected`"
-		runTestGit(t, btRepo, "checkout", "-b", btBranch)
+		testutil.SetBranchPureFS(t, btRepo, btBranch)
 
 		btRem, err := BuildCompactReminder(ctx, btRepo, CompactReminderOptions{
 			Event:   GuardEventPreCompact,
@@ -261,7 +262,7 @@ func TestHooksCompactReminderHardeningRegressions(t *testing.T) {
 		// 2. Unicode BiDi (RLO U+202E) branch name + tainted event with ANSI/newline/BiDi.
 		bidiRepo, bidiHome, bidiEnv := initTestGitRepo(t, minimalProjectTOML)
 		bidiBranch := "feat/rlo-\u202e-spoof"
-		runTestGit(t, bidiRepo, "checkout", "-b", bidiBranch)
+		testutil.SetBranchPureFS(t, bidiRepo, bidiBranch)
 
 		bidiRem, err := BuildCompactReminder(ctx, bidiRepo, CompactReminderOptions{
 			Event:   "PreCompact\x1b[31m\n## Evil\u202e",
@@ -374,7 +375,7 @@ func TestHooksCompactReminderHardeningRegressions(t *testing.T) {
 		// 1. Global Mode repo: freeze + verified receipt created on <globalRepo>,
 		//    queried directly via BuildCompactReminder from <globalRepo>/sub.
 		globalRepo, globalHome, globalEnv := initTestGitRepo(t, "")
-		runTestGit(t, globalRepo, "checkout", "-b", "feat/global-subdir")
+		testutil.SetBranchPureFS(t, globalRepo, "feat/global-subdir")
 		globalSub := filepath.Join(globalRepo, "sub")
 		writeTestFile(t, filepath.Join(globalSub, "work.go"), "package sub\nfunc work() {}\n", 0o644)
 		runTestGit(t, globalRepo, "add", ".")
@@ -421,7 +422,7 @@ func TestHooksCompactReminderHardeningRegressions(t *testing.T) {
 		// 2. Project Mode repo: direct Go call from <projRepo>/sub loads root
 		//    .maldrek.toml and resolves root freeze, receipt, and findings.
 		projRepo, projHome, projEnv := initTestGitRepo(t, minimalProjectTOML)
-		runTestGit(t, projRepo, "checkout", "-b", "feat/project-subdir")
+		testutil.SetBranchPureFS(t, projRepo, "feat/project-subdir")
 		projSub := filepath.Join(projRepo, "sub")
 		writeTestFile(t, filepath.Join(projSub, "app.go"), "package sub\nfunc run() {}\n", 0o644)
 		writeTestFile(
@@ -1334,7 +1335,7 @@ func TestBuildCompactReminder_KeptSecurityFindingsEscalation(t *testing.T) {
 
 	t.Run("standard_profile_failed_security_audit_receipt_escalates", func(t *testing.T) {
 		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-		runTestGit(t, repo, "checkout", "-b", "feat/f11-sec-receipt")
+		testutil.SetBranchPureFS(t, repo, "feat/f11-sec-receipt")
 		writeTestFile(t, filepath.Join(repo, "app.go"), "package app\n", 0o644)
 		runTestGit(t, repo, "add", "app.go")
 		runTestGit(t, repo, "commit", "-m", "feat: add app")
@@ -1343,7 +1344,7 @@ func TestBuildCompactReminder_KeptSecurityFindingsEscalation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("config.Load: %v", err)
 		}
-		headSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+		headSHA := testutil.HeadOIDPureFS(t, repo)
 		treeHash, zeroChange, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
 		if err != nil || zeroChange {
 			t.Fatalf("ComputeNonExemptTreeHash = (%q, %v, %v)", treeHash, zeroChange, err)
@@ -1394,7 +1395,7 @@ func TestBuildCompactReminder_KeptSecurityFindingsEscalation(t *testing.T) {
 
 	t.Run("standard_profile_open_security_finding_in_ledger_escalates", func(t *testing.T) {
 		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-		runTestGit(t, repo, "checkout", "-b", "feat/f11-sec-ledger")
+		testutil.SetBranchPureFS(t, repo, "feat/f11-sec-ledger")
 		writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings & Sweep Log\n\n## Active Branch Steps & Kept Findings\n\n| ID | Triage | Bar | Status | Summary |\n| --- | --- | --- | --- | --- |\n| `SEC-1` | Keep | Bar #3 (High) | Follow-up | Bypass in auth check |\n", 0o644)
 
 		res, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
@@ -1416,7 +1417,7 @@ func TestBuildCompactReminder_KeptSecurityFindingsEscalation(t *testing.T) {
 
 	t.Run("standard_profile_tampered_negative_security_audit_receipt_escalates", func(t *testing.T) {
 		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-		runTestGit(t, repo, "checkout", "-b", "feat/sec1-neg-security-receipt")
+		testutil.SetBranchPureFS(t, repo, "feat/sec1-neg-security-receipt")
 		writeTestFile(t, filepath.Join(repo, "app.go"), "package app\n", 0o644)
 		runTestGit(t, repo, "add", "app.go")
 		runTestGit(t, repo, "commit", "-m", "feat: add app")
@@ -1425,7 +1426,7 @@ func TestBuildCompactReminder_KeptSecurityFindingsEscalation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("config.Load: %v", err)
 		}
-		headSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+		headSHA := testutil.HeadOIDPureFS(t, repo)
 		treeHash, zeroChange, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
 		if err != nil || zeroChange {
 			t.Fatalf("ComputeNonExemptTreeHash = (%q, %v, %v)", treeHash, zeroChange, err)
@@ -1513,7 +1514,7 @@ func TestBuildCompactReminder_ArchitectSpecReinjection(t *testing.T) {
 	t.Run("spec_present_reinjects_path_revision_updated_at_and_checkin", func(t *testing.T) {
 		t.Parallel()
 		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-		runTestGit(t, repo, "checkout", "-b", "feat/compact-arch-spec")
+		testutil.SetBranchPureFS(t, repo, "feat/compact-arch-spec")
 		cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
 		if err != nil {
 			t.Fatalf("config.Load: %v", err)
@@ -1570,7 +1571,7 @@ func TestBuildCompactReminder_ArchitectSpecReinjection(t *testing.T) {
 	t.Run("spec_absent_auto_shows_hint_and_off_suppresses_hint", func(t *testing.T) {
 		t.Parallel()
 		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-		runTestGit(t, repo, "checkout", "-b", "feat/compact-no-spec")
+		testutil.SetBranchPureFS(t, repo, "feat/compact-no-spec")
 
 		remAuto, err := BuildCompactReminder(ctx, repo, CompactReminderOptions{
 			Event:   GuardEventSessionStart,
@@ -1699,7 +1700,7 @@ func TestBuildCompactReminder_ArchitectSpecReinjection(t *testing.T) {
 	t.Run("corrupt_or_symlinked_spec_store_surfaces_non_blocking_warning", func(t *testing.T) {
 		t.Parallel()
 		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-		runTestGit(t, repo, "checkout", "-b", "feat/compact-corrupt-spec")
+		testutil.SetBranchPureFS(t, repo, "feat/compact-corrupt-spec")
 		cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
 		if err != nil {
 			t.Fatalf("config.Load: %v", err)
@@ -1921,7 +1922,7 @@ func TestCompactReminderCoordinatorHonorsTierMapAndStrictEnforcement(t *testing.
 	ctx := context.Background()
 	toml := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
 	repo, home, env := initTestGitRepo(t, toml)
-	runTestGit(t, repo, "checkout", "-b", "feat/coord-tiermap-override")
+	testutil.SetBranchPureFS(t, repo, "feat/coord-tiermap-override")
 
 	localTOML := `
 [maldrek.specialists]
@@ -1963,15 +1964,15 @@ func TestCompactReminderLockedBaseRefAndUnresolvableFallback(t *testing.T) {
 		t.Helper()
 		return runTestGit(t, repo, args...)
 	}
-	runGit("checkout", "-b", "release/next")
+	testutil.SetBranchPureFS(t, repo, "release/next")
 	writeTestFile(t, filepath.Join(repo, "rel.go"), "package rel\n", 0o644)
 	runGit("add", "rel.go")
 	runGit("commit", "-m", "release base")
-	runGit("checkout", "-b", "feat/compact-locked")
+	testutil.SetBranchPureFS(t, repo, "feat/compact-locked")
 	writeTestFile(t, filepath.Join(repo, "feat.go"), "package rel\nfunc F() int { return 1 }\n", 0o644)
 	runGit("add", "feat.go")
 	runGit("commit", "-m", "feat commit")
-	headSHA := runGit("rev-parse", "HEAD")
+	headSHA := testutil.HeadOIDPureFS(t, repo)
 
 	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
 	if err != nil {
@@ -2087,7 +2088,7 @@ func TestCompactReminderStateMachineOffAndCaseInsensitiveHEAD(t *testing.T) {
 	toml := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1) +
 		"\n[maldrek.workflow]\nstate_machine = \"off\"\n"
 	repo, home, env := initTestGitRepo(t, toml)
-	runTestGit(t, repo, "checkout", "-b", "feat/wf-off-compact")
+	testutil.SetBranchPureFS(t, repo, "feat/wf-off-compact")
 
 	// Seed a workflow state file that would populate res.Workflow if read.
 	wfDir, err := sweepreceipt.ResolveWorkflowStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})

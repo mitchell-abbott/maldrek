@@ -241,7 +241,7 @@ func TestStage4RichCheckBarGatesAndModes(t *testing.T) {
 	)
 	runGitFixture(t, fixtureRepo, "add", ".")
 	runGitFixture(t, fixtureRepo, "commit", "-m", "initial commit")
-	runGitFixture(t, fixtureRepo, "checkout", "-b", "feat/rich-check-bar")
+	testutil.SetBranchPureFS(t, fixtureRepo, "feat/rich-check-bar")
 
 	// 1a. Clean feature branch (PASS, exit 0)
 	code, out, errOut := runCLI(t, nil, "check-bar", fixtureRepo, "--home", cleanHome, "--json")
@@ -376,7 +376,7 @@ func TestStage4RichCheckBarGatesAndModes(t *testing.T) {
 	)
 	runGitFixture(t, globalGitRepo, "add", ".")
 	runGitFixture(t, globalGitRepo, "commit", "-m", "init global git")
-	runGitFixture(t, globalGitRepo, "checkout", "-b", "feat/global")
+	testutil.SetBranchPureFS(t, globalGitRepo, "feat/global")
 	writeFixtureFile(t, globalGitRepo, "src/untracked_perf.py", "import re\nPAT = re.compile(r\"(a+)+\")\n")
 
 	code, gGitOut, _ := runCLI(t, nil, "check-bar", globalGitRepo, "--home", cleanHome, "--json")

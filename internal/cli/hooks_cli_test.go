@@ -15,6 +15,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func runCLIWithStdin(t *testing.T, stdin string, args ...string) (int, string, string) {
@@ -198,7 +199,7 @@ func TestHooksGitInstallStatusRunAndUninstallCLI(t *testing.T) {
 		t.Parallel()
 		repo, home := initHooksCLIRepo(t, strings.Replace(makeHooksProjectTOML("strict", "subagents", "on-delivery"), `profile = "strict"`, "profile = \"strict\"\nrequire_specialist_skills = false", 1)+
 			"\n[maldrek.workflow]\nstate_machine = \"off\"\n\n[maldrek.specialists]\nrequire_explicit_model = \"off\"\n")
-		runGitFixture(t, repo, "checkout", "-b", "feat/hooks-run-cli")
+		testutil.SetBranchPureFS(t, repo, "feat/hooks-run-cli")
 		writeFixtureFile(t, repo, "src/app.go", "package main\n\nfunc main() { println(\"ok\") }\n")
 		runGitFixture(t, repo, "add", "src/app.go")
 
@@ -335,7 +336,7 @@ func TestHooksGuardCompactReminderHarnessAndAllowOnceCLI(t *testing.T) {
 	t.Run("GuardPreAndPostToolUseAllowOnceFreezeAndVerifyHead", func(t *testing.T) {
 		t.Parallel()
 		repo, home := initHooksCLIRepo(t, makeHooksProjectTOML("strict", "subagents", "on-delivery"))
-		runGitFixture(t, repo, "checkout", "-b", "feat/guard-cli-test")
+		testutil.SetBranchPureFS(t, repo, "feat/guard-cli-test")
 		writeFixtureFile(t, repo, "src/app.go", "package main\n\nfunc main() { println(\"guard\") }\n")
 		runGitFixture(t, repo, "add", "src/app.go")
 		runGitFixture(t, repo, "commit", "-m", "feat: guard test change")
@@ -699,7 +700,7 @@ func TestHooksGuardCompactReminderHarnessAndAllowOnceCLI(t *testing.T) {
 	t.Run("GuardGlobalModeSubdirActiveFreeze", func(t *testing.T) {
 		t.Parallel()
 		globalRepo, home := initHooksCLIRepo(t, "")
-		runGitFixture(t, globalRepo, "checkout", "-b", "feat/global-freeze-subdir")
+		testutil.SetBranchPureFS(t, globalRepo, "feat/global-freeze-subdir")
 		sub := filepath.Join(globalRepo, "sub")
 		writeFixtureFile(t, globalRepo, "sub/note.go", "package sub\n")
 		runGitFixture(t, globalRepo, "add", "sub/note.go")
@@ -759,7 +760,7 @@ func TestHooksGuardCompactReminderHarnessAndAllowOnceCLI(t *testing.T) {
 	t.Run("GlobalModeSubdirCompactReminderExplicitAndAllowOnceParity", func(t *testing.T) {
 		t.Parallel()
 		globalRepo, home := initHooksCLIRepo(t, "")
-		runGitFixture(t, globalRepo, "checkout", "-b", "feat/global-subdir-parity")
+		testutil.SetBranchPureFS(t, globalRepo, "feat/global-subdir-parity")
 		sub := filepath.Join(globalRepo, "sub")
 		writeFixtureFile(t, globalRepo, "sub/note.go", "package sub\n")
 		runGitFixture(t, globalRepo, "add", "sub/note.go")
@@ -873,7 +874,7 @@ func TestHooksGuardCompactReminderHarnessAndAllowOnceCLI(t *testing.T) {
 
 		// 1. projectless.exclude_paths = ["<globalRepo>/excluded_sub"] inside a Global Mode git repo.
 		globalRepo, home := initHooksCLIRepo(t, "")
-		runGitFixture(t, globalRepo, "checkout", "-b", "feat/global-excluded-sub")
+		testutil.SetBranchPureFS(t, globalRepo, "feat/global-excluded-sub")
 		sub := filepath.Join(globalRepo, "sub")
 		excludedSub := filepath.Join(globalRepo, "excluded_sub")
 		writeFixtureFile(t, globalRepo, "sub/note.go", "package sub\n")
@@ -1102,7 +1103,7 @@ func TestHooksConfigMatrixAndOrchestrationModeContract(t *testing.T) {
 		// 1. .maldrek.local.toml overrides orchestration_mode (subagents -> single-agent)
 		// and git.push_policy (on-delivery -> every-commit).
 		repo, home := initHooksCLIRepo(t, makeHooksProjectTOML("strict", "subagents", "on-delivery"))
-		runGitFixture(t, repo, "checkout", "-b", "feat/local-override")
+		testutil.SetBranchPureFS(t, repo, "feat/local-override")
 		writeFixtureFile(t, repo, "src/app.go", "package main\n\nfunc main() { println(\"local\") }\n")
 		runGitFixture(t, repo, "add", "src/app.go")
 		runGitFixture(t, repo, "commit", "-m", "feat: local override test")
@@ -1393,7 +1394,7 @@ func TestCoordinatorLedgerAutoSyncedAcrossCLILifecycle(t *testing.T) {
 	t.Parallel()
 	repo, home := initHooksCLIRepo(t, makeHooksProjectTOML("strict", "subagents", "on-delivery"))
 	branch := "feat/v3-cli-sync"
-	runGitFixture(t, repo, "checkout", "-b", branch)
+	testutil.SetBranchPureFS(t, repo, branch)
 	writeFixtureFile(t, repo, "src/app.go", "package main\n\nfunc main() { println(\"v3\") }\n")
 	runGitFixture(t, repo, "add", "src/app.go")
 	runGitFixture(t, repo, "commit", "-m", "feat: v3 lifecycle change")

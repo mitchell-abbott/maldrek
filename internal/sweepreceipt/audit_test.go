@@ -367,7 +367,7 @@ func TestPassDocsClarityHardBan3AndAlwaysMode(t *testing.T) {
 	runGit(t, repo, "add", ".")
 	runGit(t, repo, "commit", "-m", "readme update")
 
-	head := runGit(t, repo, "rev-parse", "HEAD")
+	head := testutil.HeadOIDPureFS(t, repo)
 	treeHash, zero, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
 	if err != nil || zero {
 		t.Fatalf("ComputeNonExemptTreeHash: hash=%q zero=%v err=%v", treeHash, zero, err)

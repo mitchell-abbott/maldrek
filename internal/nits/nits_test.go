@@ -307,6 +307,7 @@ func TestMarkdownTableParsingStatusesFingerprintsAndLinearPerformance(t *testing
 }
 
 func TestAddNitProjectGlobalExcludedValidationAndSymlinks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	fixedNow := time.Date(2026, 12, 12, 5, 13, 0, 0, time.UTC)

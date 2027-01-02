@@ -3068,7 +3068,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 		}
 		runGitCmdForFindingsTest(t, repo, "add", ".")
 		runGitCmdForFindingsTest(t, repo, "commit", "-m", "commit base dropped findings")
-		runGitCmdForFindingsTest(t, repo, "checkout", "-b", "feat/drop-check")
+		testutil.SetBranchPureFS(t, repo, "feat/drop-check")
 
 		// Remove D-BASE-2 from active ledger without archiving -> FAIL.
 		removedDoc := "# Findings & Sweep Log\n\n" +
@@ -3332,14 +3332,10 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 		}
 		runGitCmdForFindingsTest(t, repo, "add", ".")
 		runGitCmdForFindingsTest(t, repo, "commit", "-m", "commit common dropped finding")
-		mbRes, err := gitutil.RunGit(ctx, repo, "rev-parse", "HEAD")
-		if err != nil {
-			t.Fatalf("rev-parse HEAD: %v", err)
-		}
-		mergeBaseSHA := strings.TrimSpace(mbRes.Stdout)
+		mergeBaseSHA := testutil.HeadOIDPureFS(t, repo)
 
 		// Branch off main, keeping D-COMMON-1.
-		runGitCmdForFindingsTest(t, repo, "checkout", "-b", "feat/merge-base")
+		testutil.SetBranchPureFS(t, repo, "feat/merge-base")
 		if err := os.WriteFile(filepath.Join(repo, "feature.txt"), []byte("hello\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -3409,7 +3405,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 		}
 		runGitCmdForFindingsTest(t, repo, "add", "docs/findings.md")
 		runGitCmdForFindingsTest(t, repo, "commit", "-m", "commit oversized findings blob on main")
-		runGitCmdForFindingsTest(t, repo, "checkout", "-b", "feat/small-after-huge")
+		testutil.SetBranchPureFS(t, repo, "feat/small-after-huge")
 		if err := os.WriteFile(findingsPath, []byte("# Findings\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -3442,7 +3438,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 		}
 		runGitCmdForFindingsTest(t, repo, "add", ".")
 		runGitCmdForFindingsTest(t, repo, "commit", "-m", "commit base dropped findings")
-		runGitCmdForFindingsTest(t, repo, "checkout", "-b", "feat/archive-fast")
+		testutil.SetBranchPureFS(t, repo, "feat/archive-fast")
 
 		archDir := filepath.Join(repo, "docs", "findings", "archive")
 		if err := os.MkdirAll(archDir, 0o755); err != nil {
@@ -3559,7 +3555,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 			ScaffoldDocs:  true,
 		})
 		initGitRepo(t, sfRepo, "release/next")
-		runGitCmdForFindingsTest(t, sfRepo, "checkout", "-b", "feat/hardening")
+		testutil.SetBranchPureFS(t, sfRepo, "feat/hardening")
 
 		sfPath := filepath.Join(sfRepo, "docs", "findings.md")
 		writeSingleFile := func(doc string) {
@@ -3678,7 +3674,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 		if err != nil || !repRolloverBase.OK || repRolloverBase.UnclearedActiveCount != 0 {
 			t.Fatalf("expected post-merge release/next rollover PASS, got err=%v rep=%+v", err, repRolloverBase)
 		}
-		runGitCmdForFindingsTest(t, sfRepo, "checkout", "-b", "feat/next-pr")
+		testutil.SetBranchPureFS(t, sfRepo, "feat/next-pr")
 		repNextBranch, err := CheckFindingsHygiene(ctx, sfRepo, HygieneOptions{
 			BaseRef: "release/next",
 			HomeDir: home,
@@ -3694,7 +3690,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 			ScaffoldDocs: true,
 		})
 		initGitRepo(t, pbRepo, "main")
-		runGitCmdForFindingsTest(t, pbRepo, "checkout", "-b", "feat/pb-keep")
+		testutil.SetBranchPureFS(t, pbRepo, "feat/pb-keep")
 		pbFile := filepath.Join(pbRepo, "docs", "findings", "feat-pb-keep.md")
 		pbDoc := "# Sweep Log: `feat/pb-keep`\n\n" +
 			"| Branch | Status | Notes |\n" +
@@ -3829,7 +3825,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 			ScaffoldDocs: true,
 		})
 		initGitRepo(t, repo, "main")
-		runGitCmdForFindingsTest(t, repo, "checkout", "-b", "feat/detach")
+		testutil.SetBranchPureFS(t, repo, "feat/detach")
 		findingsPath := filepath.Join(repo, "docs", "findings.md")
 		doc := "# Findings & Sweep Log\n\n" +
 			"## Current Branch Overview\n\n| Branch | Status |\n| --- | --- |\n| `feat/detach` | Completed |\n\n" +
@@ -3839,11 +3835,7 @@ func TestFindingsHygieneIntegrityAndNonConvergence(t *testing.T) {
 		}
 		runGitCmdForFindingsTest(t, repo, "add", "docs/findings.md")
 		runGitCmdForFindingsTest(t, repo, "commit", "-m", "commit completed ledger")
-		headRes, err := gitutil.RunGit(ctx, repo, "rev-parse", "HEAD")
-		if err != nil {
-			t.Fatalf("rev-parse HEAD: %v", err)
-		}
-		headSHA := strings.TrimSpace(headRes.Stdout)
+		headSHA := testutil.HeadOIDPureFS(t, repo)
 		runGitCmdForFindingsTest(t, repo, "checkout", "--detach", headSHA)
 
 		repDetached, err := CheckFindingsHygiene(ctx, repo, HygieneOptions{

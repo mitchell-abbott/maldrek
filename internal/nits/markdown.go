@@ -222,25 +222,16 @@ func DetectCurrentGitBranch(ctx context.Context, repoRoot string) string {
 	if ctx != nil && ctx.Err() != nil {
 		return ""
 	}
-	if os.Getenv("GIT_DIR") == "" &&
-		os.Getenv("GIT_WORK_TREE") == "" &&
-		os.Getenv("GIT_CEILING_DIRECTORIES") == "" {
-		ctrl := gitutil.ResolveGitControlDirsPureFS(repoRoot)
-		if ctrl.GitRoot == "" {
+	if !gitutil.HasGitDirEnvOverride() {
+		if gitRoot, branch := gitutil.ResolveCurrentBranchPureFS(repoRoot); gitRoot == "" {
 			return ""
+		} else if branch != "" && branch != "HEAD" {
+			return branch
 		}
+		ctrl := gitutil.ResolveGitControlDirsPureFS(repoRoot)
 		if ctrl.GitDir != "" {
-			if headLine, ok := gitutil.ReadBoundedGitPointerLine(ctrl.GitDir, "HEAD"); ok {
-				if len(headLine) >= 4 && strings.EqualFold(headLine[:4], "ref:") {
-					target := strings.TrimSpace(headLine[4:])
-					if target == "refs/heads/.invalid" {
-						// Reftable stub: fall back to git.
-					} else if branch, hasPrefix := strings.CutPrefix(target, "refs/heads/"); hasPrefix && branch != "" && branch != "HEAD" && gitutil.ValidateGitRef(branch) == nil {
-						return branch
-					}
-				} else if isHexOID(headLine) {
-					return ""
-				}
+			if headLine, ok := gitutil.ReadBoundedGitPointerLine(ctrl.GitDir, "HEAD"); ok && isHexOID(headLine) {
+				return ""
 			}
 		}
 	}

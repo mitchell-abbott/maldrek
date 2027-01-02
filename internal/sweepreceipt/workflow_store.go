@@ -118,6 +118,21 @@ func resolveWorkflowBranch(ctx context.Context, storeRepo, explicitBranch string
 		}
 		return b, key, nil
 	}
+	if ctx != nil && ctx.Err() != nil {
+		return "", "", ctx.Err()
+	}
+	if _, execErr := gitutil.ResolveGitExecutable(); execErr != nil {
+		return "", "", wrapReceiptError(execErr, "unable to resolve current branch: %s", prescreens.RedactSecretsInText(execErr.Error()))
+	}
+	if !gitutil.HasGitDirEnvOverride() {
+		if _, pureBranch := gitutil.ResolveCurrentBranchPureFS(storeRepo); pureBranch != "" {
+			key, kerr := SpecBranchKey(pureBranch)
+			if kerr != nil {
+				return "", "", kerr
+			}
+			return pureBranch, key, nil
+		}
+	}
 	symRes, symErr := gitutil.RunGit(ctx, storeRepo, "symbolic-ref", "--quiet", "--short", "HEAD")
 	if symErr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {

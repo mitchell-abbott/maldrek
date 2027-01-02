@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `dependabot/go_modules/release/next/go-dependencies-36f1aac627` | — | Completed (Jan 1, 2027, 5:57 PM CST) | PR #554 Dependabot Go dependency bump (doublestar/v4 v4.10.9, pflag v1.1.0) and 19/19 specialist stack_manifest_hash metadata sync cleared frozen sweep (code-review, security-audit 0/0/0/0, independent triage 0 kept) |
+| `perf/ci-speedup-and-active-guardrails` | — | Completed (Jan 1, 2027, 7:13 PM CST) | CI speedup, production git preamble batching, pure-FS test fixtures, expanded AST guardrails, and dependabot skip-changelog labels cleared Round 2 7-pass frozen sweep (code-review, security-audit 0/0/0/0, performance-audit 0/0/0/0, refactoring, verifier, release-manager, distinct triage 0 kept) |
 
 ## Active Branch Steps & Kept Findings
 
@@ -72,11 +72,15 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R4` | Dropped | — | Dropped | Sentinel-gated atomic-write helper consolidation candidate across autoMigrateUserConfig and autoMigrateLocalConfig. — Dropped: Below Rule-of-Three: only 2 diverging sentinel-gated migration functions once autoMigrateLocalConfig gained its Project-Mode regular-.maldrek.toml guard (Dec 31, 2026, 10:54 PM CST) |
 | `I103-R1-D2` | Dropped | — | Dropped | Out-of-bar: no repo-root containment wall on ReadRubricBounded per User Config Sovereignty Hard Blocker (user-configured external rubric file paths must remain readable). (Jan 1, 2027, 1:58 PM CST) |
 | `I103-R1-D1` | Dropped | — | Dropped | CR-4 (code-review): hooks guard case audit missing parsed.homeFlag conditional target — Dropped: Duplicate of SEC-1; consolidated into T-4. (Jan 1, 2027, 2:03 PM CST) |
+| `REF-A` | Dropped | — | Dropped | Duplicate merged into R1-F2 (gitutil.HasGitDirEnvOverride export and whole-class caller sweep) (Jan 1, 2027, 7:00 PM CST) |
+| `REF-N2` | Dropped | — | Dropped | Pre-existing untouched line outside branch diff hunks; excluded by diff-scoped simplification policy (Jan 1, 2027, 7:00 PM CST) |
+| `REF-N3` | Dropped | — | Dropped | Superseded by R1-F3 fix replacing CloneSeededGitRepo+amend with CloneGitRepo on mutCfg != nil (Jan 1, 2027, 7:00 PM CST) |
 
 ## Completed Branches
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `perf/ci-speedup-and-active-guardrails` | — | Jan 1, 2027, 7:13 PM CST | — | CI speedup, production git preamble batching, pure-FS test fixtures, expanded AST guardrails, and dependabot skip-changelog labels cleared Round 2 7-pass frozen sweep (code-review, security-audit 0/0/0/0, performance-audit 0/0/0/0, refactoring, verifier, release-manager, distinct triage 0 kept) |
 | `dependabot/go_modules/release/next/go-dependencies-36f1aac627` | — | Jan 1, 2027, 5:57 PM CST | — | PR #554 Dependabot Go dependency bump (doublestar/v4 v4.10.9, pflag v1.1.0) and 19/19 specialist stack_manifest_hash metadata sync cleared frozen sweep (code-review, security-audit 0/0/0/0, independent triage 0 kept) |
 | `fix/ci-concurrency-and-workflow-friction` | Jan 1, 2027, 4:26 PM CST | Jan 1, 2027, 5:19 PM CST | — | Round 3 8-pass sweep clean (0 kept findings; 0 Critical/High/Medium/Low) on HEAD ab380bc: eliminated CI multi-label concurrency race, clarified agent-runnable workflow confirm, fixed S10 exempt nits flag/glob parity, removed prose owner wording across PR surfaces, and closed check-docs-parity + docs-clarity Reader-First Voice gap. |
 | `feat/iterative-blind-audits-and-docs-clarity` | — | Jan 1, 2027, 2:47 PM CST | — | Item 10.3 Round 4 frozen 8-pass sweep clean (0 kept findings across code-review, security-audit 0/0/0/0, performance-audit 0/0/0/0, refactoring, verifier, release-manager, blind docs-clarity 0/0/0/0, and independent triage; 17 R1 + CR2-1 + CR3-1 resolved) |

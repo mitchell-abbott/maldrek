@@ -17,6 +17,7 @@ func (f failingWriter) Write(_ []byte) (int, error) {
 }
 
 func TestToolIOWriteIndentedJSONAndEmitError(t *testing.T) {
+	t.Parallel()
 	t.Run("WriteIndentedJSONNoHTMLEscapeAndIndent", func(t *testing.T) {
 		var buf bytes.Buffer
 		payload := map[string]any{

@@ -934,11 +934,13 @@ func TestSweepPrepZeroChangeSkipsFreezeAndSyncErrorReleasesFreezeCLI(t *testing.
 }
 
 func TestSweepSyncOffMultiHarnessSpecAndS8BHelpCLI(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	// 1. L2-F1: workflow.state_machine = "off" in .maldrek.local.toml skips automatic workflow sync
 	//    on sweep-stamp, sweep-verify, and spec save without failing or mutating a stale base_ref workflow.
 	t.Run("StateMachineOffSkipsSweepAndSpecWorkflowSync", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
 		repo := filepath.Join(tmp, "repo")
@@ -1047,85 +1049,9 @@ func TestSweepSyncOffMultiHarnessSpecAndS8BHelpCLI(t *testing.T) {
 		}
 	})
 
-	// 2. L1-F2: MALDREK_HARNESS=claude scopes architect floor checks to claude despite antigravity override.
-	t.Run("MultiHarnessSpecFloorIsolation", func(t *testing.T) {
-		tmp := t.TempDir()
-		home := filepath.Join(tmp, "home")
-		repo := filepath.Join(tmp, "repo")
-		if err := os.MkdirAll(home, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		initWorkflowGitRepo(t, repo, "feat/spec-harness-cli")
-		f := false
-		if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
-			Profile:               workflowTestStrPtr("strict"),
-			OrchestrationMode:     workflowTestStrPtr("subagents"),
-			RequireTestsDocParity: &f,
-			ScaffoldDocs:          true,
-		}); err != nil {
-			t.Fatalf("InitRepo: %v", err)
-		}
-		localTOML := strings.Join([]string{
-			"[maldrek.specialists]",
-			`architect_provenance = "off"`,
-			`model_floor_enforcement = "enforce"`,
-			"",
-			"[maldrek.specialists.tier_map.antigravity]",
-			`standard = ["gemini-pro-override (Medium)"]`,
-			`flagship = ["gemini-ultra-default (High)"]`,
-			"",
-			"[maldrek.specialists.tier_map.antigravity.domains]",
-			`architect = ["gemini-pro-override (Medium)"]`,
-			"",
-			"[maldrek.specialists.tier_map.claude]",
-			`standard = ["claude-sonnet-4"]`,
-			`flagship = ["claude-opus-4"]`,
-			"",
-		}, "\n")
-		if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(localTOML), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		specFile := filepath.Join(tmp, "spec.md")
-		validSpec := "## Component & File Map\n- Edit `src/app.go`\n- New internal/ packages: None\n\n## Interface & Invariant Contracts\n- `Run()` returns nil on clean execution.\n\n## Statechart & Failure Modes\n- Stateless — N/A; invalid input returns an error.\n\n## Sibling-Sink Inventory\n- `src/app.go` is the sole entrypoint.\n\n## Hard-Blocker & Trust-Boundary Check\n- All Hard Blockers pass.\n- Open Decisions / Unvetted Dependencies: None\n\n## Work Slices & Test Matrix\n- Slice 1: update `src/app.go` and run `go test ./...`.\n"
-		if err := os.WriteFile(specFile, []byte(validSpec), 0o600); err != nil {
-			t.Fatal(err)
-		}
-
-		// Under antigravity, lowered domain floor allows standard/medium.
-		t.Setenv("MALDREK_HARNESS", "antigravity")
-		code, out, errOut := runCLIForWorkflowTest(t, "spec", "save", repo, "--home", home, "--file", specFile, "--model-tier", "standard", "--effort", "medium", "--json")
-		if code != 0 {
-			t.Fatalf("antigravity spec save standard/medium failed (%d): out=%s err=%s", code, out, errOut)
-		}
-
-		// Seed a stale antigravity architect spawn newer than the saved spec so
-		// MALDREK_HARNESS=claude must override spawn_log.json on both save and validate.
-		if err := sweepreceipt.RecordObservedSpawn(repo, config.ModeProject, sweepreceipt.ObservedSpawnEntry{
-			Timestamp:      time.Now().UTC().Add(time.Minute).Format(time.RFC3339Nano),
-			Domain:         "architect",
-			Harness:        "antigravity",
-			Model:          "gemini-pro-override (Medium)",
-			ResolvedTier:   "standard",
-			ResolvedEffort: "medium",
-		}, config.ResolveOptions{HomeDir: home}); err != nil {
-			t.Fatalf("RecordObservedSpawn(antigravity): %v", err)
-		}
-
-		// Under claude, claude's flagship/high floor rejects standard/medium on both save and validate
-		// even with the stale antigravity entry in spawn_log.json.
-		t.Setenv("MALDREK_HARNESS", "claude")
-		code, out, _ = runCLIForWorkflowTest(t, "spec", "save", repo, "--home", home, "--file", specFile, "--model-tier", "standard", "--effort", "medium", "--json")
-		if code == 0 || !strings.Contains(out, "standard") {
-			t.Fatalf("claude spec save standard/medium expected floor failure, got code=%d out=%s", code, out)
-		}
-		code, out, _ = runCLIForWorkflowTest(t, "spec", "validate", repo, "--home", home, "--json")
-		if code == 0 || !strings.Contains(out, "standard") {
-			t.Fatalf("claude spec validate saved standard/medium spec expected floor failure, got code=%d out=%s", code, out)
-		}
-	})
-
 	// 3. L2-F2: workflow task remove --help and DescribeWorkflowPhase(S8B) wording accuracy.
 	t.Run("S8BTaskRemoveHelpAndDescriptor", func(t *testing.T) {
+		t.Parallel()
 		code, out, errOut := runCLIForWorkflowTest(t, "workflow", "task", "remove", "--help")
 		if code != 0 {
 			t.Fatalf("workflow task remove --help failed (%d): out=%s err=%s", code, out, errOut)
@@ -1145,6 +1071,85 @@ func TestSweepSyncOffMultiHarnessSpecAndS8BHelpCLI(t *testing.T) {
 			t.Fatalf("DescribeWorkflowPhase(S8B) forbidden = %q, want non-clean tasks", joinedForbidden)
 		}
 	})
+}
+
+// L1-F2: MALDREK_HARNESS=claude scopes architect floor checks to claude despite antigravity override.
+// Serial because it mutates MALDREK_HARNESS via t.Setenv.
+func TestMultiHarnessSpecFloorIsolationEnvCLI(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	repo := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initWorkflowGitRepo(t, repo, "feat/spec-harness-cli")
+	f := false
+	if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
+		Profile:               workflowTestStrPtr("strict"),
+		OrchestrationMode:     workflowTestStrPtr("subagents"),
+		RequireTestsDocParity: &f,
+		ScaffoldDocs:          true,
+	}); err != nil {
+		t.Fatalf("InitRepo: %v", err)
+	}
+	localTOML := strings.Join([]string{
+		"[maldrek.specialists]",
+		`architect_provenance = "off"`,
+		`model_floor_enforcement = "enforce"`,
+		"",
+		"[maldrek.specialists.tier_map.antigravity]",
+		`standard = ["gemini-pro-override (Medium)"]`,
+		`flagship = ["gemini-ultra-default (High)"]`,
+		"",
+		"[maldrek.specialists.tier_map.antigravity.domains]",
+		`architect = ["gemini-pro-override (Medium)"]`,
+		"",
+		"[maldrek.specialists.tier_map.claude]",
+		`standard = ["claude-sonnet-4"]`,
+		`flagship = ["claude-opus-4"]`,
+		"",
+	}, "\n")
+	if err := os.WriteFile(filepath.Join(repo, config.LocalConfigFilename), []byte(localTOML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	specFile := filepath.Join(tmp, "spec.md")
+	validSpec := "## Component & File Map\n- Edit `src/app.go`\n- New internal/ packages: None\n\n## Interface & Invariant Contracts\n- `Run()` returns nil on clean execution.\n\n## Statechart & Failure Modes\n- Stateless — N/A; invalid input returns an error.\n\n## Sibling-Sink Inventory\n- `src/app.go` is the sole entrypoint.\n\n## Hard-Blocker & Trust-Boundary Check\n- All Hard Blockers pass.\n- Open Decisions / Unvetted Dependencies: None\n\n## Work Slices & Test Matrix\n- Slice 1: update `src/app.go` and run `go test ./...`.\n"
+	if err := os.WriteFile(specFile, []byte(validSpec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Under antigravity, lowered domain floor allows standard/medium.
+	t.Setenv("MALDREK_HARNESS", "antigravity")
+	code, out, errOut := runCLIForWorkflowTest(t, "spec", "save", repo, "--home", home, "--file", specFile, "--model-tier", "standard", "--effort", "medium", "--json")
+	if code != 0 {
+		t.Fatalf("antigravity spec save standard/medium failed (%d): out=%s err=%s", code, out, errOut)
+	}
+
+	// Seed a stale antigravity architect spawn newer than the saved spec so
+	// MALDREK_HARNESS=claude must override spawn_log.json on both save and validate.
+	if err := sweepreceipt.RecordObservedSpawn(repo, config.ModeProject, sweepreceipt.ObservedSpawnEntry{
+		Timestamp:      time.Now().UTC().Add(time.Minute).Format(time.RFC3339Nano),
+		Domain:         "architect",
+		Harness:        "antigravity",
+		Model:          "gemini-pro-override (Medium)",
+		ResolvedTier:   "standard",
+		ResolvedEffort: "medium",
+	}, config.ResolveOptions{HomeDir: home}); err != nil {
+		t.Fatalf("RecordObservedSpawn(antigravity): %v", err)
+	}
+
+	// Under claude, claude's flagship/high floor rejects standard/medium on both save and validate
+	// even with the stale antigravity entry in spawn_log.json.
+	t.Setenv("MALDREK_HARNESS", "claude")
+	code, out, _ = runCLIForWorkflowTest(t, "spec", "save", repo, "--home", home, "--file", specFile, "--model-tier", "standard", "--effort", "medium", "--json")
+	if code == 0 || !strings.Contains(out, "standard") {
+		t.Fatalf("claude spec save standard/medium expected floor failure, got code=%d out=%s", code, out)
+	}
+	code, out, _ = runCLIForWorkflowTest(t, "spec", "validate", repo, "--home", home, "--json")
+	if code == 0 || !strings.Contains(out, "standard") {
+		t.Fatalf("claude spec validate saved standard/medium spec expected floor failure, got code=%d out=%s", code, out)
+	}
 }
 
 func TestWorkflowBlueprintsAndHooksCLIRegressions(t *testing.T) {

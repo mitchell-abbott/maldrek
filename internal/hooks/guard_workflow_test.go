@@ -160,6 +160,7 @@ func TestThreeTOMLAntiTamperAndCommandSplit(t *testing.T) {
 
 	for _, tc := range deniedCases {
 		t.Run("deny_"+tc.name, func(t *testing.T) {
+			t.Parallel()
 			raw, _ := json.Marshal(GuardInput{ToolName: tc.tool, Cwd: repo, AgentType: "backend", ToolInput: tc.input})
 			dec, err := EvaluateGuard(ctx, repo, raw, tc.opts)
 			if err != nil {
@@ -175,6 +176,7 @@ func TestThreeTOMLAntiTamperAndCommandSplit(t *testing.T) {
 	}
 
 	t.Run("deny_shell_redirect_user_toml_symlink_home_missing_parent", func(t *testing.T) {
+		t.Parallel()
 		realHome := t.TempDir()
 		aliasParent := t.TempDir()
 		symHome := filepath.Join(aliasParent, "home_alias")
@@ -226,6 +228,7 @@ func TestThreeTOMLAntiTamperAndCommandSplit(t *testing.T) {
 
 	for _, tc := range allowedCases {
 		t.Run("allow_"+tc.name, func(t *testing.T) {
+			t.Parallel()
 			c := makeWorkflowTestConfig("strict")
 			c.Workflow.StateMachine = "off"
 			raw, _ := json.Marshal(GuardInput{
@@ -478,7 +481,7 @@ func TestGitRunWorkflowStateDefense9(t *testing.T) {
 	}
 
 	// Pre-push: stale/empty BoundTreeHash fails closed.
-	headSHA := testutil.RunGit(t, repo, "rev-parse", "HEAD")
+	headSHA := testutil.HeadOIDPureFS(t, repo)
 	liveTree := "treehash-live-def9"
 	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
 		Branch:        "feat/hookless",
@@ -709,7 +712,7 @@ func TestHooksPreCommitAndPrePushWorkflowHardening(t *testing.T) {
 
 	// Pre-push resolves LocalRef before RemoteRef and fails closed on empty BoundTreeHash
 	// and empty BoundNonExemptTreeHash (tree-hash-only in_loop checks).
-	headSHA := testutil.RunGit(t, repo, "rev-parse", "HEAD")
+	headSHA := testutil.HeadOIDPureFS(t, repo)
 	liveTree := "treehash-live-123"
 	seedWorkflowState(t, repo, home, &sweepreceipt.BranchWorkflowState{
 		Branch:                 "feat/k3-local",
@@ -948,7 +951,7 @@ func TestGuardPerCmdWritesDeliveryPrePushAndLockedS4(t *testing.T) {
 	hOpts := GitHookOptions{HomeDir: home, Config: cfg, Env: env}
 	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nprofile = \"strict\"\n", 0o644)
 
-	headSHA := testutil.RunGit(t, repo, "rev-parse", "HEAD")
+	headSHA := testutil.HeadOIDPureFS(t, repo)
 	liveTree := strings.Repeat("a", 64)
 	staleTree := strings.Repeat("b", 64)
 	nowTS := time.Now().UTC().Format(time.RFC3339Nano)
@@ -1293,7 +1296,7 @@ func TestGuardDeliveryGateMissingWorkflowAndRunGitFailClosed(t *testing.T) {
 
 		// Real detached HEAD with empty branch arg.
 		detachedRepo := initWorkflowGitRepo(t, "main")
-		detSHA := testutil.RunGit(t, detachedRepo, "rev-parse", "HEAD")
+		detSHA := testutil.HeadOIDPureFS(t, detachedRepo)
 		testutil.RunGit(t, detachedRepo, "checkout", "--detach", detSHA)
 		if wfProbs, sweepProbs := checkWorkflowDeliveryGate(detachedRepo, "", "", false, cfg, gOpts); len(sweepProbs) != 0 || !strings.Contains(strings.Join(wfProbs, "; "), sweepreceipt.ErrCodeWorkflowDetachedHead) {
 			t.Fatalf("checkWorkflowDeliveryGate(detached repo) = (wf=%v, sweep=%v), want workflow_detached_head", wfProbs, sweepProbs)
@@ -1359,7 +1362,7 @@ func TestHooksWorkflowStateLocalDefaultBranchParityAndNegativeControls(t *testin
 			writeTestFile(t, filepath.Join(repo, config.ConfigFilename), tomlCfg, 0o644)
 			runGit("add", config.ConfigFilename)
 			runGit("commit", "-m", "chore: configure default_branch")
-			headSHA := runGit("rev-parse", "HEAD")
+			headSHA := testutil.HeadOIDPureFS(t, repo)
 			if strings.HasPrefix(defBranch, "origin/") {
 				runGit("update-ref", "refs/remotes/"+defBranch, headSHA)
 			}
@@ -1410,7 +1413,7 @@ func TestHooksWorkflowStateLocalDefaultBranchParityAndNegativeControls(t *testin
 			runGit("checkout", "main")
 
 			// Site 4 negative: feature branch without workflow state fails with workflow_plan_missing.
-			runGit("checkout", "-b", "feat/uninit")
+			testutil.SetBranchPureFS(t, repo, "feat/uninit")
 			if wfFeat := checkPreCommitWorkflowState(ctx, repo, repo, "", defBranch, []string{"internal/a.go"}, nil, false, true, false, cfg, opts); wfFeat == nil || wfFeat.Status != checks.StatusFail || !strings.Contains(wfFeat.Detail, sweepreceipt.ErrCodeWorkflowPlanMissing) {
 				t.Fatalf("Site 4 uninit feature branch = %+v, want FAIL/%s", wfFeat, sweepreceipt.ErrCodeWorkflowPlanMissing)
 			}
@@ -1655,7 +1658,7 @@ func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
 	}
 	home := t.TempDir()
 	env := map[string]string{"HOME": home}
-	runTestGit(t, repo, "checkout", "-b", "feat/s10-git")
+	testutil.SetBranchPureFS(t, repo, "feat/s10-git")
 	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nschema_version = 1\nprofile = \"strict\"\n\n[maldrek.bar]\nexempt_review_files = [\"docs/findings.md\"]\n", 0o644)
 	runTestGit(t, repo, "add", config.ConfigFilename)
 	runTestGit(t, repo, "commit", "-m", "chore: config")
@@ -1702,6 +1705,7 @@ func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
 		}},
 	} {
 		t.Run("allow_"+tc.name, func(t *testing.T) {
+			t.Parallel()
 			reqs, _ := checkPreToolUseWorkflowGate(nil, tc.cmds, false, repo, guardGitControlRoots{}, cfg, gOpts, false, false)
 			if len(reqs) != 0 {
 				t.Errorf("Project Mode S10 %s = %+v, want allow", tc.name, reqs)
@@ -1727,6 +1731,7 @@ func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
 		{"symbolic-ref", []string{"HEAD", "refs/heads/main"}},
 	} {
 		t.Run("tree_mutator_"+tc.sub, func(t *testing.T) {
+			t.Parallel()
 			reqs, _ := checkPreToolUseWorkflowGate(nil, []parsedShellCmd{{bin: "git", gitSub: tc.sub, gitArgs: tc.args}}, false, repo, guardGitControlRoots{}, cfg, gOpts, false, false)
 			if len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowImplLocked {
 				t.Errorf("S10 git %s %v = %+v, want deny/%s", tc.sub, tc.args, reqs, sweepreceipt.ErrCodeWorkflowImplLocked)
@@ -1743,6 +1748,7 @@ func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
 		{"global_commit", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-m", "done"}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			reqs, _ := checkPreToolUseWorkflowGate(nil, tc.cmds, false, repo, guardGitControlRoots{}, &globalCfg, globalOpts, false, false)
 			if len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowTransitionDenied {
 				t.Errorf("Global Mode S10 %s = %+v, want deny/%s", tc.name, reqs, sweepreceipt.ErrCodeWorkflowTransitionDenied)
@@ -1762,6 +1768,7 @@ func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
 		{"empty_exempt_commit", []parsedShellCmd{{bin: "git", gitSub: "commit", gitArgs: []string{"-m", "done"}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			reqs, _ := checkPreToolUseWorkflowGate(nil, tc.cmds, false, repo, guardGitControlRoots{}, &emptyExemptCfg, emptyExemptOpts, false, false)
 			if len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowTransitionDenied {
 				t.Errorf("Project Mode S10 empty exempt_review_files %s = %+v, want deny/%s", tc.name, reqs, sweepreceipt.ErrCodeWorkflowTransitionDenied)
@@ -1807,6 +1814,7 @@ func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
 			{"findings_complete", `maldrek findings complete --summary "done"`},
 		} {
 			t.Run("s10_exempt_"+tc.name+"_"+label, func(t *testing.T) {
+				t.Parallel()
 				// Run as a delegated documentation subagent so Hard Ban #1 (Lead edit)
 				// does not mask the S10 workflow-gate evaluation.
 				payload, merr := json.Marshal(map[string]any{
@@ -1830,6 +1838,7 @@ func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
 		}
 
 		t.Run("s10_nits_traversal_denied_"+label, func(t *testing.T) {
+			t.Parallel()
 			sc := []parsedShellCmd{{bin: "maldrek", rawArgs: []string{"nits", "add", "--nits-dir", "docs/nits/../evil", "--category", "style", "--note", "x"}}}
 			reqs, _ := checkPreToolUseWorkflowGate(nil, sc, false, repo, guardGitControlRoots{}, &nitsCfg, nitsOpts, false, false)
 			if len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowImplLocked {
@@ -1839,6 +1848,7 @@ func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
 	}
 
 	t.Run("s10_bare_wildcard_does_not_exempt_repo_code", func(t *testing.T) {
+		t.Parallel()
 		for _, wild := range []string{"*", "**"} {
 			wildCfg := *cfg
 			wildCfg.Bar.ExemptReviewFiles = []string{wild}
@@ -1851,6 +1861,7 @@ func TestWorkflowS10ExemptOnlyGitMutationsAndTreeMutatorBlocks(t *testing.T) {
 	})
 
 	t.Run("s10_global_mode_nits_add_explicit_repo_denied", func(t *testing.T) {
+		t.Parallel()
 		sc := []parsedShellCmd{{bin: "maldrek", rawArgs: []string{"nits", "add", "--category", "style", "--note", "x", "--repo", repo}}}
 		reqs, _ := checkPreToolUseWorkflowGate(nil, sc, false, repo, guardGitControlRoots{}, &globalCfg, globalOpts, false, false)
 		if len(reqs) != 1 || reqs[0].rule != sweepreceipt.ErrCodeWorkflowImplLocked {
@@ -1865,7 +1876,7 @@ func TestWorkflowFailClosedS0UnknownPhasesLockedS4AndDeliveryPhase(t *testing.T)
 	repo := initWorkflowGitRepo(t, "main")
 	home := t.TempDir()
 	env := map[string]string{"HOME": home}
-	runTestGit(t, repo, "checkout", "-b", "feat/fail-closed")
+	testutil.SetBranchPureFS(t, repo, "feat/fail-closed")
 	writeTestFile(t, filepath.Join(repo, config.ConfigFilename), "[maldrek]\nschema_version = 1\nprofile = \"strict\"\n", 0o644)
 	runTestGit(t, repo, "add", config.ConfigFilename)
 	runTestGit(t, repo, "commit", "-m", "chore: config")
@@ -1879,7 +1890,7 @@ func TestWorkflowFailClosedS0UnknownPhasesLockedS4AndDeliveryPhase(t *testing.T)
 	gOpts := GuardOptions{HomeDir: home, Config: cfg, Env: env}
 	hOpts := GitHookOptions{HomeDir: home, Config: cfg, Env: env}
 	nowTS := time.Now().UTC().Format(time.RFC3339Nano)
-	headSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+	headSHA := testutil.HeadOIDPureFS(t, repo)
 
 	// (1) S0 and unknown phase S99 fail closed across evaluateWorkflowStateWithLoaded, pre-commit, and pre-push.
 	for _, ph := range []string{sweepreceipt.WorkflowPhaseS0, "S99"} {
@@ -2039,6 +2050,7 @@ func TestUninstallRepoRemoveConfigAntiTamper(t *testing.T) {
 			{"single_agent", "", singleOpts},
 		} {
 			t.Run("deny/"+modeTC.name+"/"+cmd, func(t *testing.T) {
+				t.Parallel()
 				payload, merr := json.Marshal(GuardInput{
 					Cwd:       repo,
 					ToolName:  "Bash",
@@ -2083,6 +2095,7 @@ func TestUninstallRepoRemoveConfigAntiTamper(t *testing.T) {
 	}
 	for _, args := range allowCmds {
 		t.Run("anti_tamper_allow/"+strings.Join(args, "_"), func(t *testing.T) {
+			t.Parallel()
 			dec := checkStewardkitInitAntiTamper(
 				[]parsedShellCmd{{bin: "stewardkit", rawArgs: args}},
 				repo, repo, home, cfg, GuardEventPreToolUse, opts,
@@ -2118,6 +2131,7 @@ func TestUninstallRepoRemoveConfigAntiTamper(t *testing.T) {
 		"stewardkit uninstall-repo",
 	} {
 		t.Run("e2e_not_anti_tamper/"+cmd, func(t *testing.T) {
+			t.Parallel()
 			payload, merr := json.Marshal(GuardInput{
 				Cwd:       repo,
 				ToolName:  "Bash",
@@ -2163,6 +2177,7 @@ func TestGuardAdvisoryAndRedactedCopySync(t *testing.T) {
 	t.Parallel()
 
 	t.Run("redacted_copy_initializes_hook_output_without_mutating", func(t *testing.T) {
+		t.Parallel()
 		orig := &GuardDecision{
 			OK:                true,
 			Mode:              config.ModeProject,
@@ -2187,6 +2202,7 @@ func TestGuardAdvisoryAndRedactedCopySync(t *testing.T) {
 	})
 
 	t.Run("redacted_copy_updates_existing_hook_output_without_mutating", func(t *testing.T) {
+		t.Parallel()
 		origOut := &ClaudeHookSpecificOutput{
 			HookEventName:      GuardEventPostToolUse,
 			PermissionDecision: GuardDecisionAllow,
@@ -2209,6 +2225,7 @@ func TestGuardAdvisoryAndRedactedCopySync(t *testing.T) {
 	})
 
 	t.Run("attach_guard_advisory_merges_and_ignores_deny", func(t *testing.T) {
+		t.Parallel()
 		allowDec := &GuardDecision{
 			OK:                true,
 			Event:             GuardEventPreToolUse,
@@ -2326,7 +2343,7 @@ func TestWorkflowDeliveryGateSovereigntySplit(t *testing.T) {
 	writeTestFile(t, filepath.Join(repo, "app.go"), "package main\nfunc V() int { return 1 }\n", 0o644)
 	runTestGit(t, repo, "add", "app.go")
 	runTestGit(t, repo, "commit", "-m", "feat: add app")
-	headSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+	headSHA := testutil.HeadOIDPureFS(t, repo)
 
 	baseCfg := makeWorkflowTestConfig("strict")
 	baseCfg.Git.PushPolicy = "every-commit"

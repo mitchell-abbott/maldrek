@@ -1972,12 +1972,8 @@ func MatchSkillsFromDiff(
 		return nil, DiffSkillRouting{}, nil, newSkillsError("directory is excluded by user config (projectless.exclude_paths)")
 	}
 
-	toplevelRes, err := gitutil.RunGit(ctx, root, "rev-parse", "--show-toplevel")
-	if err != nil || toplevelRes.ExitCode != 0 {
-		return nil, DiffSkillRouting{}, nil, newSkillsError("not a git repository")
-	}
-	toplevelStr := strings.TrimSpace(toplevelRes.Stdout)
-	if toplevelStr == "" {
+	toplevelStr, err := gitutil.RepoRoot(ctx, root)
+	if err != nil || strings.TrimSpace(toplevelStr) == "" {
 		return nil, DiffSkillRouting{}, nil, newSkillsError("not a git repository")
 	}
 	gitToplevel, err := fsutil.ResolveExistingPrefix(toplevelStr)
@@ -2003,22 +1999,31 @@ func MatchSkillsFromDiff(
 		return nil, DiffSkillRouting{}, nil, wrapSkillsError(err, "invalid base ref %q: %s", prescreens.RedactSecretsInText(effectiveBase), prescreens.RedactSecretsInText(err.Error()))
 	}
 
-	headRes, err := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-	headSHA := strings.TrimSpace(headRes.Stdout)
-	if err != nil || headRes.ExitCode != 0 || headSHA == "" {
-		return nil, DiffSkillRouting{}, nil, newSkillsError("HEAD has no commits yet")
-	}
-	if !oidHexRE.MatchString(headSHA) {
-		return nil, DiffSkillRouting{}, nil, newSkillsError("unexpected HEAD commit OID: %q", prescreens.RedactSecretsInText(headSHA))
-	}
+	var (
+		headSHA string
+		baseSHA string
+	)
+	if oids, ok, batchErr := gitutil.BatchResolveRefs(ctx, gitToplevel, "HEAD", effectiveBase); batchErr == nil && ok && len(oids) == 2 && oidHexRE.MatchString(oids[0]) && oidHexRE.MatchString(oids[1]) {
+		headSHA = oids[0]
+		baseSHA = oids[1]
+	} else {
+		headRes, err := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+		headSHA = strings.TrimSpace(headRes.Stdout)
+		if err != nil || headRes.ExitCode != 0 || headSHA == "" {
+			return nil, DiffSkillRouting{}, nil, newSkillsError("HEAD has no commits yet")
+		}
+		if !oidHexRE.MatchString(headSHA) {
+			return nil, DiffSkillRouting{}, nil, newSkillsError("unexpected HEAD commit OID: %q", prescreens.RedactSecretsInText(headSHA))
+		}
 
-	baseRes, err := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
-	baseSHA := strings.TrimSpace(baseRes.Stdout)
-	if err != nil || baseRes.ExitCode != 0 || baseSHA == "" {
-		return nil, DiffSkillRouting{}, nil, newSkillsError("base ref %q could not be resolved; pass --base <ref>", prescreens.RedactSecretsInText(effectiveBase))
-	}
-	if !oidHexRE.MatchString(baseSHA) {
-		return nil, DiffSkillRouting{}, nil, newSkillsError("unexpected base commit OID for %q: %q", prescreens.RedactSecretsInText(effectiveBase), prescreens.RedactSecretsInText(baseSHA))
+		baseRes, err := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
+		baseSHA = strings.TrimSpace(baseRes.Stdout)
+		if err != nil || baseRes.ExitCode != 0 || baseSHA == "" {
+			return nil, DiffSkillRouting{}, nil, newSkillsError("base ref %q could not be resolved; pass --base <ref>", prescreens.RedactSecretsInText(effectiveBase))
+		}
+		if !oidHexRE.MatchString(baseSHA) {
+			return nil, DiffSkillRouting{}, nil, newSkillsError("unexpected base commit OID for %q: %q", prescreens.RedactSecretsInText(effectiveBase), prescreens.RedactSecretsInText(baseSHA))
+		}
 	}
 
 	diffBaseSHA := baseSHA
@@ -2265,8 +2270,8 @@ func CollectTailorChangedFiles(
 		return nil, wrapSkillsError(err, "unable to resolve repository directory %s: %s", prescreens.RedactSecretsInText(repoRoot), prescreens.RedactSecretsInText(err.Error()))
 	}
 
-	toplevelRes, err := gitutil.RunGit(ctx, root, "rev-parse", "--show-toplevel")
-	if err != nil || toplevelRes.ExitCode != 0 || strings.TrimSpace(toplevelRes.Stdout) == "" {
+	toplevelStr, err := gitutil.RepoRoot(ctx, root)
+	if err != nil || strings.TrimSpace(toplevelStr) == "" {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -2275,7 +2280,7 @@ func CollectTailorChangedFiles(
 		}
 		return []string{}, nil
 	}
-	gitToplevel, err := fsutil.ResolveExistingPrefix(strings.TrimSpace(toplevelRes.Stdout))
+	gitToplevel, err := fsutil.ResolveExistingPrefix(strings.TrimSpace(toplevelStr))
 	if err != nil {
 		if explicitBase {
 			return nil, wrapSkillsError(err, "unable to resolve git worktree for %s: %s", prescreens.RedactSecretsInText(root), prescreens.RedactSecretsInText(err.Error()))
@@ -2322,23 +2327,41 @@ func CollectTailorChangedFiles(
 		}
 	}
 
-	headRes, headErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-	if headErr != nil && ctx.Err() != nil {
-		return nil, ctx.Err()
+	var (
+		headSHA string
+		hasHead bool
+		baseSHA string
+		hasBase bool
+	)
+	if effectiveBase != "" && gitutil.ValidateGitRef(effectiveBase) == nil {
+		if oids, ok, batchErr := gitutil.BatchResolveRefs(ctx, gitToplevel, "HEAD", effectiveBase); batchErr == nil && ok && len(oids) == 2 && oidHexRE.MatchString(oids[0]) && oidHexRE.MatchString(oids[1]) {
+			headSHA = oids[0]
+			hasHead = true
+			baseSHA = oids[1]
+			hasBase = true
+		}
 	}
-	headSHA := strings.TrimSpace(headRes.Stdout)
-	hasHead := headErr == nil && headRes.ExitCode == 0 && oidHexRE.MatchString(headSHA)
-	if !hasHead && explicitBase {
-		return nil, newSkillsError("HEAD has no commits yet")
+	if !hasHead {
+		headRes, headErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+		if headErr != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		headSHA = strings.TrimSpace(headRes.Stdout)
+		hasHead = headErr == nil && headRes.ExitCode == 0 && oidHexRE.MatchString(headSHA)
+		if !hasHead && explicitBase {
+			return nil, newSkillsError("HEAD has no commits yet")
+		}
 	}
 
 	if hasHead && effectiveBase != "" && gitutil.ValidateGitRef(effectiveBase) == nil {
-		baseRes, baseErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
-		if baseErr != nil && ctx.Err() != nil {
-			return nil, ctx.Err()
+		if !hasBase {
+			baseRes, baseErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
+			if baseErr != nil && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			baseSHA = strings.TrimSpace(baseRes.Stdout)
+			hasBase = baseErr == nil && baseRes.ExitCode == 0 && oidHexRE.MatchString(baseSHA)
 		}
-		baseSHA := strings.TrimSpace(baseRes.Stdout)
-		hasBase := baseErr == nil && baseRes.ExitCode == 0 && oidHexRE.MatchString(baseSHA)
 		if !hasBase {
 			if explicitBase {
 				return nil, newSkillsError("base ref %q could not be resolved; pass --base <ref>", prescreens.RedactSecretsInText(effectiveBase))
