@@ -2759,6 +2759,23 @@ func resolvePerformanceTriggersAndDomains(
 	return performanceTriggers, performanceAuditRequired, performanceDomains
 }
 
+func resolveBranchOrHEAD(ctx context.Context, gitToplevel string) (string, error) {
+	b, branchErr := gitutil.CurrentBranch(ctx, gitToplevel)
+	if branchErr != nil {
+		if ctx.Err() != nil || errors.Is(branchErr, exec.ErrNotFound) || errors.Is(branchErr, gitutil.ErrOutputTooLarge) {
+			return "", &SweepPrepError{
+				Msg: fmt.Sprintf("unable to determine current branch: %s", prescreens.RedactSecretsInText(branchErr.Error())),
+				Err: branchErr,
+			}
+		}
+		return "HEAD", nil
+	}
+	if trimmed := strings.TrimSpace(b); trimmed != "" {
+		return trimmed, nil
+	}
+	return "HEAD", nil
+}
+
 func resolveSweepGitState(
 	ctx context.Context,
 	gitToplevel string,
@@ -2838,16 +2855,9 @@ func resolveSweepGitState(
 		}
 	}
 
-	branch := "HEAD"
-	if b, branchErr := gitutil.CurrentBranch(ctx, gitToplevel); branchErr != nil {
-		if ctx.Err() != nil || errors.Is(branchErr, exec.ErrNotFound) || errors.Is(branchErr, gitutil.ErrOutputTooLarge) {
-			return sweepGitState{}, &SweepPrepError{
-				Msg: fmt.Sprintf("unable to determine current branch: %s", prescreens.RedactSecretsInText(branchErr.Error())),
-				Err: branchErr,
-			}
-		}
-	} else if strings.TrimSpace(b) != "" {
-		branch = strings.TrimSpace(b)
+	branch, err := resolveBranchOrHEAD(ctx, gitToplevel)
+	if err != nil {
+		return sweepGitState{}, err
 	}
 
 	var mergeBase *string

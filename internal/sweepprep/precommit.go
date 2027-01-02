@@ -1050,8 +1050,23 @@ func resolvePreCommitGitState(
 				Err: branchErr,
 			}
 		}
-		if _, pureBranch := gitutil.ResolveCurrentBranchPureFS(gitToplevel); pureBranch != "" {
-			branch = pureBranch
+		if !gitutil.HasGitDirEnvOverride() {
+			if _, pureBranch := gitutil.ResolveCurrentBranchPureFS(gitToplevel); pureBranch != "" {
+				branch = pureBranch
+			} else {
+				symRes, symErr := gitutil.RunGit(ctx, gitToplevel, "symbolic-ref", "--short", "HEAD")
+				if symErr != nil && (ctx.Err() != nil || symRes.ExitCode < 0 || errors.Is(symErr, exec.ErrNotFound) || errors.Is(symErr, gitutil.ErrOutputTooLarge)) {
+					return preCommitGitState{}, &SweepPrepError{
+						Msg: fmt.Sprintf("unable to resolve symbolic HEAD ref: %s", gitutil.FormatGitErrDetail(symErr, symRes.Stderr)),
+						Err: symErr,
+					}
+				}
+				if symErr == nil {
+					if b := strings.TrimSpace(symRes.Stdout); b != "" {
+						branch = b
+					}
+				}
+			}
 		} else {
 			symRes, symErr := gitutil.RunGit(ctx, gitToplevel, "symbolic-ref", "--short", "HEAD")
 			if symErr != nil && (ctx.Err() != nil || symRes.ExitCode < 0 || errors.Is(symErr, exec.ErrNotFound) || errors.Is(symErr, gitutil.ErrOutputTooLarge)) {

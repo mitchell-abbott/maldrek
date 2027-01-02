@@ -180,10 +180,7 @@ jobs:
               echo "| --- | ---: |"
               awk '/^ok[[:space:]]+[^[:space:]]+[[:space:]]+[0-9]+(\.[0-9]+)?s([[:space:]]|$)/ && !/\(cached\)/ { s=$3; sub(/s$/, "", s); printf "%s\t%s\n", s, $2 }' "$log" \
                 | sort -t$'\t' -k1,1nr \
-                | head -n 10 \
-                | while IFS=$'\t' read -r secs pkg; do
-                    printf '| `%s` | %s |\n' "$pkg" "$secs"
-                  done
+                | awk -F'\t' 'NR <= 10 { printf "| `%s` | %s |\n", $2, $1 }'
               echo ""
             } >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -219,10 +216,7 @@ jobs:
               echo "| --- | ---: |"
               awk '/^ok[[:space:]]+[^[:space:]]+[[:space:]]+[0-9]+(\.[0-9]+)?s([[:space:]]|$)/ && !/\(cached\)/ { s=$3; sub(/s$/, "", s); printf "%s\t%s\n", s, $2 }' "$log" \
                 | sort -t$'\t' -k1,1nr \
-                | head -n 10 \
-                | while IFS=$'\t' read -r secs pkg; do
-                    printf '| `%s` | %s |\n' "$pkg" "$secs"
-                  done
+                | awk -F'\t' 'NR <= 10 { printf "| `%s` | %s |\n", $2, $1 }'
               echo ""
             } >> "$GITHUB_STEP_SUMMARY"
           fi

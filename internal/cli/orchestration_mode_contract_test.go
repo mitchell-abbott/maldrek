@@ -66,21 +66,35 @@ func omcMakeKit(t *testing.T, root string) string {
 
 func omcInitGitWithFeatureCommit(t *testing.T, repo, branch string) {
 	t.Helper()
-	testutil.CloneSeededGitRepo(t, repo, "cli-omc-initial", "main", func(t testing.TB, tpl string) {
-		p := filepath.Join(tpl, "src", "service.py")
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte("VALUE = 1\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		testutil.RunGit(t, tpl, "add", "-A")
-		testutil.RunGit(t, tpl, "commit", "-m", "initial")
-	})
+	entries, err := os.ReadDir(repo)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatalf("ReadDir(%s): %v", repo, err)
+	}
+	if len(entries) == 0 {
+		testutil.CloneSeededGitRepo(t, repo, "cli-omc-initial", "main", func(t testing.TB, tpl string) {
+			p := filepath.Join(tpl, "src", "service.py")
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("VALUE = 1\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			testutil.RunGit(t, tpl, "add", "-A")
+			testutil.RunGit(t, tpl, "commit", "-m", "initial")
+		})
+	} else {
+		testutil.CloneGitRepo(t, repo, "main")
+		writeFixtureFile(t, repo, "src/service.py", "VALUE = 1\n")
+		runGitFixture(t, repo, "add", "-A")
+		runGitFixture(t, repo, "commit", "-m", "initial")
+	}
 	testutil.SetBranchPureFS(t, repo, branch)
 	writeFixtureFile(t, repo, "src/service.py", "VALUE = 2\n")
 	runGitFixture(t, repo, "add", "-A")
 	runGitFixture(t, repo, "commit", "-m", "update service")
+	if got := testutil.RunGit(t, repo, "diff", "--name-only", "main..HEAD"); got != "src/service.py" {
+		t.Fatalf("omcInitGitWithFeatureCommit main..HEAD diff = %q, want %q", got, "src/service.py")
+	}
 }
 
 func omcFindCheck(t *testing.T, list []checks.CheckResult, name string) checks.CheckResult {

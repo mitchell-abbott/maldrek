@@ -2071,3 +2071,60 @@ func TestBatchResolveRefsSuccessFallbackAndErrors(t *testing.T) {
 		t.Fatalf("BatchResolveRefs(cancelled) = (ok=%v, err=%v), want (false, context.Canceled)", ok, err)
 	}
 }
+
+func TestHasGitDirEnvOverrideAndGitCommonDirFallbackEnv(t *testing.T) {
+	// Uses t.Setenv; intentionally NOT parallel.
+	overrideVars := []string{
+		"GIT_DIR",
+		"GIT_WORK_TREE",
+		"GIT_COMMON_DIR",
+		"GIT_CEILING_DIRECTORIES",
+	}
+	t.Run("env_detection", func(t *testing.T) {
+		for _, k := range overrideVars {
+			t.Setenv(k, "")
+		}
+		if HasGitDirEnvOverride() {
+			t.Fatalf("HasGitDirEnvOverride() = true with all override vars empty, want false")
+		}
+		for _, k := range overrideVars {
+			t.Run("detects_"+k, func(t *testing.T) {
+				t.Setenv(k, "/tmp/override")
+				if !HasGitDirEnvOverride() {
+					t.Fatalf("HasGitDirEnvOverride() = false with %s set, want true", k)
+				}
+			})
+		}
+	})
+
+	// Verify GIT_COMMON_DIR bypasses the pure-FS fast path for both CurrentBranch and RepoRoot.
+	ctx := context.Background()
+	repo := initTestRepo(t, "main")
+	otherRepo := initTestRepo(t, "main")
+	nonGit := t.TempDir()
+
+	// Use fake git to prove GIT_COMMON_DIR actually invokes git rather than returning pure-FS result.
+	origPATH := os.Getenv("PATH")
+	fakeBinDir := t.TempDir()
+	writeFakeGit(t, fakeBinDir)
+	t.Setenv("PATH", fakeBinDir)
+	t.Setenv("GIT_COMMON_DIR", filepath.Join(otherRepo, ".git"))
+
+	if _, err := CurrentBranch(ctx, repo); err == nil || !strings.Contains(err.Error(), "fake-git-invoked") {
+		t.Fatalf("CurrentBranch(GIT_COMMON_DIR with fake git) err = %v, want fake-git-invoked fallback", err)
+	}
+	if _, err := RepoRoot(ctx, nonGit); err == nil || !strings.Contains(err.Error(), "fake-git-invoked") {
+		t.Fatalf("RepoRoot(GIT_COMMON_DIR with fake git) err = %v, want fake-git-invoked fallback", err)
+	}
+
+	// Restore real git and verify GIT_COMMON_DIR fallback returns real git output.
+	t.Setenv("PATH", origPATH)
+	t.Setenv("GIT_COMMON_DIR", filepath.Join(otherRepo, ".git"))
+	br, err := CurrentBranch(ctx, repo)
+	if err != nil {
+		t.Fatalf("CurrentBranch(GIT_COMMON_DIR with real git) failed: %v", err)
+	}
+	if br != "main" {
+		t.Fatalf("CurrentBranch(GIT_COMMON_DIR with real git) = %q, want main", br)
+	}
+}

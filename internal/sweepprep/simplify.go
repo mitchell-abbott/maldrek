@@ -256,16 +256,9 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 		}
 	}
 
-	branch := "HEAD"
-	if b, branchErr := gitutil.CurrentBranch(ctx, gitToplevel); branchErr != nil {
-		if ctx.Err() != nil || errors.Is(branchErr, exec.ErrNotFound) || errors.Is(branchErr, gitutil.ErrOutputTooLarge) {
-			return nil, &SweepPrepError{
-				Msg: fmt.Sprintf("unable to determine current branch: %s", prescreens.RedactSecretsInText(branchErr.Error())),
-				Err: branchErr,
-			}
-		}
-	} else if trimmed := strings.TrimSpace(b); trimmed != "" {
-		branch = trimmed
+	branch, err := resolveBranchOrHEAD(ctx, gitToplevel)
+	if err != nil {
+		return nil, err
 	}
 
 	statusOut, statusErr := gitutil.RunPorcelainStatusZ(ctx, gitToplevel, scope, "")

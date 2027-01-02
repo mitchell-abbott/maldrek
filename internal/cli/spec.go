@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 
@@ -52,10 +51,7 @@ func resolveSpecBranch(ctx context.Context, repoRoot, explicitBranch string) (st
 	if strings.TrimSpace(topStr) == "" {
 		return "", fmt.Errorf("not a git repository; pass --branch <name> to specify a branch explicitly")
 	}
-	if os.Getenv("GIT_DIR") == "" &&
-		os.Getenv("GIT_WORK_TREE") == "" &&
-		os.Getenv("GIT_COMMON_DIR") == "" &&
-		os.Getenv("GIT_CEILING_DIRECTORIES") == "" {
+	if !gitutil.HasGitDirEnvOverride() {
 		if _, pureBranch := gitutil.ResolveCurrentBranchPureFS(repoRoot); pureBranch != "" {
 			if err := sweepreceipt.ValidateBranchName(pureBranch); err != nil {
 				return "", err

@@ -860,10 +860,7 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 
 	branch := strings.TrimSpace(opts.Branch)
 	if branch == "" {
-		if os.Getenv("GIT_DIR") == "" &&
-			os.Getenv("GIT_WORK_TREE") == "" &&
-			os.Getenv("GIT_COMMON_DIR") == "" &&
-			os.Getenv("GIT_CEILING_DIRECTORIES") == "" {
+		if !gitutil.HasGitDirEnvOverride() {
 			_, branch = gitutil.ResolveCurrentBranchPureFS(gitToplevel)
 		}
 		if branch == "" {

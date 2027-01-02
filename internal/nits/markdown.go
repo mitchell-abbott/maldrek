@@ -222,9 +222,7 @@ func DetectCurrentGitBranch(ctx context.Context, repoRoot string) string {
 	if ctx != nil && ctx.Err() != nil {
 		return ""
 	}
-	if os.Getenv("GIT_DIR") == "" &&
-		os.Getenv("GIT_WORK_TREE") == "" &&
-		os.Getenv("GIT_CEILING_DIRECTORIES") == "" {
+	if !gitutil.HasGitDirEnvOverride() {
 		if gitRoot, branch := gitutil.ResolveCurrentBranchPureFS(repoRoot); gitRoot == "" {
 			return ""
 		} else if branch != "" && branch != "HEAD" {

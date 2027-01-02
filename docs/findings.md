@@ -72,6 +72,9 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `R4` | Dropped | — | Dropped | Sentinel-gated atomic-write helper consolidation candidate across autoMigrateUserConfig and autoMigrateLocalConfig. — Dropped: Below Rule-of-Three: only 2 diverging sentinel-gated migration functions once autoMigrateLocalConfig gained its Project-Mode regular-.maldrek.toml guard (Dec 31, 2026, 10:54 PM CST) |
 | `I103-R1-D2` | Dropped | — | Dropped | Out-of-bar: no repo-root containment wall on ReadRubricBounded per User Config Sovereignty Hard Blocker (user-configured external rubric file paths must remain readable). (Jan 1, 2027, 1:58 PM CST) |
 | `I103-R1-D1` | Dropped | — | Dropped | CR-4 (code-review): hooks guard case audit missing parsed.homeFlag conditional target — Dropped: Duplicate of SEC-1; consolidated into T-4. (Jan 1, 2027, 2:03 PM CST) |
+| `REF-A` | Dropped | — | Dropped | Duplicate merged into R1-F2 (gitutil.HasGitDirEnvOverride export and whole-class caller sweep) (Jan 1, 2027, 7:00 PM CST) |
+| `REF-N2` | Dropped | — | Dropped | Pre-existing untouched line outside branch diff hunks; excluded by diff-scoped simplification policy (Jan 1, 2027, 7:00 PM CST) |
+| `REF-N3` | Dropped | — | Dropped | Superseded by R1-F3 fix replacing CloneSeededGitRepo+amend with CloneGitRepo on mutCfg != nil (Jan 1, 2027, 7:00 PM CST) |
 
 ## Completed Branches
 

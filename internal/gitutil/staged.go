@@ -17,10 +17,6 @@ const (
 )
 
 var gitConfigEnvOverrides = []string{
-	"GIT_DIR",
-	"GIT_WORK_TREE",
-	"GIT_COMMON_DIR",
-	"GIT_CEILING_DIRECTORIES",
 	"GIT_CONFIG",
 	"GIT_CONFIG_GLOBAL",
 	"GIT_CONFIG_SYSTEM",
@@ -30,6 +26,9 @@ var gitConfigEnvOverrides = []string{
 }
 
 func hasGitConfigEnvOverride() bool {
+	if HasGitDirEnvOverride() {
+		return true
+	}
 	for _, key := range gitConfigEnvOverrides {
 		if os.Getenv(key) != "" {
 			return true

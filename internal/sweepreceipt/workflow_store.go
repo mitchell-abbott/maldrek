@@ -124,10 +124,7 @@ func resolveWorkflowBranch(ctx context.Context, storeRepo, explicitBranch string
 	if _, execErr := gitutil.ResolveGitExecutable(); execErr != nil {
 		return "", "", wrapReceiptError(execErr, "unable to resolve current branch: %s", prescreens.RedactSecretsInText(execErr.Error()))
 	}
-	if os.Getenv("GIT_DIR") == "" &&
-		os.Getenv("GIT_WORK_TREE") == "" &&
-		os.Getenv("GIT_COMMON_DIR") == "" &&
-		os.Getenv("GIT_CEILING_DIRECTORIES") == "" {
+	if !gitutil.HasGitDirEnvOverride() {
 		if _, pureBranch := gitutil.ResolveCurrentBranchPureFS(storeRepo); pureBranch != "" {
 			key, kerr := SpecBranchKey(pureBranch)
 			if kerr != nil {

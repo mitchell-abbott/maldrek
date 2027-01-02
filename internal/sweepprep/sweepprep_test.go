@@ -81,46 +81,46 @@ func initProjectRepo(t *testing.T, baseDir string, mutCfg func(*config.Config)) 
 		t.Fatalf("mkdir home: %v", err)
 	}
 
-	testutil.CloneSeededGitRepo(t, repo, "sweepprep-project-repo-v1", "main", func(seedT testing.TB, seedRepo string) {
-		seedCfg, err := config.DefaultConfigForProfile("standard")
-		if err != nil {
-			seedT.Fatalf("default config: %v", err)
-		}
-		seedCfg.Bar.RequireTestsDocParity = false
-		seedCfg.Hygiene.MinFreeDiskGB = 0
-		seedCfg.Git.DefaultBranch = "main"
-		if _, err := config.WriteConfig(seedRepo, seedCfg, false); err != nil {
-			seedT.Fatalf("write config: %v", err)
-		}
-		if _, err := installer.SyncRepo(context.Background(), seedRepo, installer.SyncOptions{Config: seedCfg}); err != nil {
-			seedT.Fatalf("sync repo: %v", err)
-		}
-
-		seedFiles := map[string]string{
-			filepath.Join(seedRepo, "src", "app.py"):            "def greet() -> str:\n    return 'hello'\n",
-			filepath.Join(seedRepo, "docs", "findings.md"):      "# Findings\n",
-			filepath.Join(seedRepo, "docs", "nits", "style.md"): "# Style Nits\n",
-		}
-		for p, content := range seedFiles {
-			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-				seedT.Fatalf("mkdir %s: %v", filepath.Dir(p), err)
+	if mutCfg == nil {
+		testutil.CloneSeededGitRepo(t, repo, "sweepprep-project-repo-v1", "main", func(seedT testing.TB, seedRepo string) {
+			seedCfg, err := config.DefaultConfigForProfile("standard")
+			if err != nil {
+				seedT.Fatalf("default config: %v", err)
 			}
-			if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-				seedT.Fatalf("write %s: %v", p, err)
+			seedCfg.Bar.RequireTestsDocParity = false
+			seedCfg.Hygiene.MinFreeDiskGB = 0
+			seedCfg.Git.DefaultBranch = "main"
+			if _, err := config.WriteConfig(seedRepo, seedCfg, false); err != nil {
+				seedT.Fatalf("write config: %v", err)
 			}
-		}
+			if _, err := installer.SyncRepo(context.Background(), seedRepo, installer.SyncOptions{Config: seedCfg}); err != nil {
+				seedT.Fatalf("sync repo: %v", err)
+			}
 
-		gitEnv := []string{
-			"GIT_AUTHOR_NAME=Test Author",
-			"GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=Test Author",
-			"GIT_COMMITTER_EMAIL=test@example.com",
-		}
-		testutil.RunGitWithEnv(seedT, seedRepo, gitEnv, "add", "-A")
-		testutil.RunGitWithEnv(seedT, seedRepo, gitEnv, "commit", "-m", "initial commit")
-	})
+			seedFiles := map[string]string{
+				filepath.Join(seedRepo, "src", "app.py"):            "def greet() -> str:\n    return 'hello'\n",
+				filepath.Join(seedRepo, "docs", "findings.md"):      "# Findings\n",
+				filepath.Join(seedRepo, "docs", "nits", "style.md"): "# Style Nits\n",
+			}
+			for p, content := range seedFiles {
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					seedT.Fatalf("mkdir %s: %v", filepath.Dir(p), err)
+				}
+				if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+					seedT.Fatalf("write %s: %v", p, err)
+				}
+			}
 
-	if mutCfg != nil {
+			gitEnv := []string{
+				"GIT_AUTHOR_NAME=Test Author",
+				"GIT_AUTHOR_EMAIL=test@example.com",
+				"GIT_COMMITTER_NAME=Test Author",
+				"GIT_COMMITTER_EMAIL=test@example.com",
+			}
+			testutil.RunGitWithEnv(seedT, seedRepo, gitEnv, "add", "-A")
+			testutil.RunGitWithEnv(seedT, seedRepo, gitEnv, "commit", "-m", "initial commit")
+		})
+	} else {
 		cfg, err := config.DefaultConfigForProfile("standard")
 		if err != nil {
 			t.Fatalf("default config: %v", err)
@@ -129,14 +129,28 @@ func initProjectRepo(t *testing.T, baseDir string, mutCfg func(*config.Config)) 
 		cfg.Hygiene.MinFreeDiskGB = 0
 		cfg.Git.DefaultBranch = "main"
 		mutCfg(cfg)
+		testutil.CloneGitRepo(t, repo, cfg.Git.DefaultBranch)
 		if _, err := config.WriteConfig(repo, cfg, false); err != nil {
 			t.Fatalf("write config: %v", err)
 		}
 		if _, err := installer.SyncRepo(context.Background(), repo, installer.SyncOptions{Config: cfg}); err != nil {
 			t.Fatalf("sync repo: %v", err)
 		}
+		seedFiles := map[string]string{
+			filepath.Join(repo, "src", "app.py"):            "def greet() -> str:\n    return 'hello'\n",
+			filepath.Join(repo, "docs", "findings.md"):      "# Findings\n",
+			filepath.Join(repo, "docs", "nits", "style.md"): "# Style Nits\n",
+		}
+		for p, content := range seedFiles {
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatalf("mkdir %s: %v", filepath.Dir(p), err)
+			}
+			if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+				t.Fatalf("write %s: %v", p, err)
+			}
+		}
 		runGitTest(t, repo, "add", "-A")
-		runGitTest(t, repo, "commit", "--amend", "--no-edit")
+		runGitTest(t, repo, "commit", "-m", "initial commit")
 	}
 	testutil.SetBranchPureFS(t, repo, "feat/work")
 
@@ -10992,5 +11006,55 @@ func TestPrepareSweepBranchProtectedApprovalAndStandardZeroHalt(t *testing.T) {
 	ncStd, ok := findCheck(repStd.Checks, "non_convergence")
 	if !ok || ncStd.Status != checks.StatusWarn {
 		t.Fatalf("expected non_convergence WARN under standard zero-halt default, got (%+v, ok=%v)", ncStd, ok)
+	}
+}
+
+func TestInitProjectRepoMutCfgNoStaleHarnessFiles(t *testing.T) {
+	t.Parallel()
+	_, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
+		cfg.Harnesses = []string{"claude"}
+	})
+	if _, err := os.Stat(filepath.Join(repo, "CLAUDE.md")); err != nil {
+		t.Errorf("expected CLAUDE.md to exist in repo: %v", err)
+	}
+	for _, forbid := range []string{"AGENTS.md", ".github/copilot-instructions.md", "GEMINI.md"} {
+		if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(forbid))); !os.IsNotExist(err) {
+			t.Errorf("expected stale default harness file %s to be absent, got err=%v", forbid, err)
+		}
+	}
+	tree := runGitTest(t, repo, "ls-tree", "-r", "--name-only", "main")
+	for _, forbid := range []string{"AGENTS.md", ".github/copilot-instructions.md", "GEMINI.md"} {
+		if strings.Contains(tree, forbid) {
+			t.Errorf("expected %s absent from main git tree, got:\n%s", forbid, tree)
+		}
+	}
+}
+
+// Serial because it mutates GIT_DIR and GIT_WORK_TREE via t.Setenv.
+func TestPreparePreCommitUnbornGitDirEnvOverrideEnv(t *testing.T) {
+	tmp := t.TempDir()
+	repo := filepath.Join(tmp, "repo")
+	extGitDir := filepath.Join(tmp, "ext-gitdir")
+	testutil.CloneGitRepo(t, repo, "main")
+
+	// Prepare an external unborn gitdir pointing to feat/external-gitdir while <repo>/.git/HEAD stays on main.
+	extWrap := filepath.Join(tmp, "ext-wrap")
+	testutil.CloneGitRepo(t, extWrap, "feat/external-gitdir")
+	if err := os.Rename(filepath.Join(extWrap, ".git"), extGitDir); err != nil {
+		t.Fatalf("rename external .git dir: %v", err)
+	}
+
+	t.Setenv("GIT_DIR", extGitDir)
+	t.Setenv("GIT_WORK_TREE", repo)
+
+	st, err := resolvePreCommitGitState(context.Background(), repo, ".", "", false, "main", false)
+	if err != nil {
+		t.Fatalf("resolvePreCommitGitState: %v", err)
+	}
+	if st.branch != "feat/external-gitdir" {
+		t.Fatalf("resolvePreCommitGitState branch = %q, want %q", st.branch, "feat/external-gitdir")
+	}
+	if st.hasHead {
+		t.Fatalf("expected unborn external GIT_DIR to report hasHead=false, got headSHA=%q", st.headSHA)
 	}
 }

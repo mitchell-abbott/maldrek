@@ -357,10 +357,14 @@ func fatalGitExecErr(ctx context.Context, op string, res RunResult, err error) e
 	return wrapGitErr(op, err, res.Stderr)
 }
 
-func hasGitDirEnvOverride() bool {
-	return os.Getenv("GIT_DIR") != "" ||
-		os.Getenv("GIT_WORK_TREE") != "" ||
-		os.Getenv("GIT_CEILING_DIRECTORIES") != ""
+// HasGitDirEnvOverride reports whether any git directory override environment
+// variable (GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR, or GIT_CEILING_DIRECTORIES)
+// is set to a non-whitespace value.
+func HasGitDirEnvOverride() bool {
+	return strings.TrimSpace(os.Getenv("GIT_DIR")) != "" ||
+		strings.TrimSpace(os.Getenv("GIT_WORK_TREE")) != "" ||
+		strings.TrimSpace(os.Getenv("GIT_COMMON_DIR")) != "" ||
+		strings.TrimSpace(os.Getenv("GIT_CEILING_DIRECTORIES")) != ""
 }
 
 func isBareRepoDirPureFS(dir string) bool {
@@ -380,7 +384,7 @@ func isBareRepoDirPureFS(dir string) bool {
 }
 
 func resolveWorktreePureFS(dir string) (ctrl GitControlDirs, isNonGit bool, isValidWorktree bool) {
-	if hasGitDirEnvOverride() || strings.TrimSpace(dir) == "" {
+	if HasGitDirEnvOverride() || strings.TrimSpace(dir) == "" {
 		return GitControlDirs{}, false, false
 	}
 	info, err := os.Stat(dir)

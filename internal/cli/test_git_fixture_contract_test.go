@@ -34,7 +34,7 @@ func TestTestGitFixtureASTContract(t *testing.T) {
 	allowedSerialTests := map[string]string{
 		"internal/version/version_test.go:TestFormatted":                                                  "mutates package-level version.Version",
 		"internal/config/jsonschema_test.go:TestGeneratedJSONSchemasFresh":                                "writes committed schema files when -update-schemas flag is enabled",
-		"internal/findings/findings_test.go:TestFindingsGlobalModesLightProfileDisabledAndSecurityGuards": "mutates package-level simulated junction hook",
+		"internal/findings/findings_test.go:TestFindingsGlobalModesLightProfileDisabledAndSecurityGuards": "mutates package-level detectGitBranchHook",
 		"internal/findings/findings_test.go:TestFindingsSymlinkAndJunctionGuards":                         "mutates package-level simulated junction hook",
 		"internal/findings/findings_test.go:TestListFindingsSymlinkAndJunctionRefusal":                    "mutates package-level simulated junction hook",
 		"tools/bump-version/bump_test.go:TestAtomicPrevalidationAndRollbackOnMidWriteFailure":             "mutates package-level atomicWriteInRootFn hook",

@@ -489,9 +489,7 @@ func DetectGitContext(ctx context.Context, repoRoot string) (bool, string) {
 	if err != nil || !info.IsDir() {
 		return false, "main"
 	}
-	if os.Getenv("GIT_DIR") == "" &&
-		os.Getenv("GIT_WORK_TREE") == "" &&
-		os.Getenv("GIT_CEILING_DIRECTORIES") == "" &&
+	if !gitutil.HasGitDirEnvOverride() &&
 		gitutil.FindGitRootPureFS(resolved) == "" {
 		return false, "main"
 	}
