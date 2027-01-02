@@ -34,7 +34,7 @@ func TestTestGitFixtureASTContract(t *testing.T) {
 	allowedBranchCreateSites := map[string]string{}
 	allowedGoBuildSites := map[string]string{}
 	allowedSerialTests := map[string]string{
-		"internal/scaffoldci/scaffoldci_test.go:TestInspectLegacyCIWorkflowAndPinResolution":             "subtest mutates global version.Version",
+		"internal/scaffoldci/scaffoldci_test.go:TestInspectLegacyCIWorkflowAndPinResolution":              "subtest mutates global version.Version",
 		"internal/skills/sync_metadata_test.go:TestSyncRepoSpecialistsMetadata":                           "subtest mutates package-level syncWriteFileAtomicInRoot",
 		"internal/version/version_test.go:TestFormatted":                                                  "mutates package-level version.Version",
 		"internal/config/jsonschema_test.go:TestGeneratedJSONSchemasFresh":                                "writes committed schema files when -update-schemas flag is enabled",
