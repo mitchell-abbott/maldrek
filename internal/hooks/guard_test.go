@@ -300,7 +300,7 @@ func TestHooksGuardHardeningRegressions(t *testing.T) {
 			"\n[maldrek.workflow]\nstate_machine = \"off\"\n"
 		repo, home, env := initTestGitRepo(t, strictTOML)
 		// Detach HEAD so protected-file allow-once uses single-use allow_once.json rather than branch-scoped persistence.
-		headSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+		headSHA := testutil.HeadOIDPureFS(t, repo)
 		runTestGit(t, repo, "checkout", "--detach", headSHA)
 		now := time.Date(2026, 12, 19, 15, 0, 0, 0, time.UTC)
 		opts := GuardOptions{HomeDir: home, Env: env, Now: func() time.Time { return now }}
@@ -402,7 +402,7 @@ func TestHooksGuardHardeningRegressions(t *testing.T) {
 			"\n[maldrek.workflow]\nstate_machine = \"off\"\n"
 		repo, home, env := initTestGitRepo(t, strictTOML)
 		// Detach HEAD so protected-file allow-once uses single-use allow_once.json duplicate-hook grace.
-		headSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+		headSHA := testutil.HeadOIDPureFS(t, repo)
 		runTestGit(t, repo, "checkout", "--detach", headSHA)
 		baseNow := time.Date(2026, 12, 21, 20, 0, 0, 0, time.UTC)
 		curNow := baseNow
@@ -687,6 +687,7 @@ func TestGuardSubagentSpawnBindingAndCitation(t *testing.T) {
 	})
 
 	t.Run("AllowOnceAllSingleUseOverride", func(t *testing.T) {
+		t.Parallel()
 		strictTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "strict"`, 1)
 		aoRepo, aoHome, aoEnv := initTestGitRepo(t, strictTOML)
 		aoOpts := GuardOptions{Event: GuardEventPreToolUse, HomeDir: aoHome, Env: aoEnv}
@@ -826,6 +827,7 @@ func TestGuardSubagentSpawnBindingAndCitation(t *testing.T) {
 	})
 
 	t.Run("R4_2_DelimitedMultiSkillPathsNotSuppressed", func(t *testing.T) {
+		t.Parallel()
 		r42TOML := strings.Replace(minimalProjectTOML, `harnesses = ["claude"]`, "harnesses = [\"claude\"]\nrequire_specialist_skills = true", 1) + "\n[maldrek.specialists]\nstorage = \"repo\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\n"
 		r, h, e := initTestGitRepo(t, r42TOML)
 		writeTestFile(t, filepath.Join(r, ".maldrek", "specialists", "backend", "SKILL.md"), makeValidGuardSpecialistSkill("backend", "", "", ""), 0o644)
@@ -862,6 +864,7 @@ func TestGuardSubagentSpawnBindingAndCitation(t *testing.T) {
 	})
 
 	t.Run("R5_SEC_1_ProseWrappedSpecialistAuthorDoesNotBypassValidation", func(t *testing.T) {
+		t.Parallel()
 		base := t.TempDir()
 		r := filepath.Join(base, "repo")
 		h := filepath.Join(base, "home")
@@ -1028,9 +1031,11 @@ func TestGuardSubagentSpawnBindingAndCitation(t *testing.T) {
 	})
 
 	t.Run("NonEnforcedExplicitZeroDomainAndGlobalStrictTypeCompat", func(t *testing.T) {
+		t.Parallel()
 		// 1. Project Mode standard & strict (require_specialist_skills = false).
 		for _, profile := range []string{"standard", "strict"} {
 			t.Run("project_"+profile, func(t *testing.T) {
+				t.Parallel()
 				projTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "`+profile+`"`+"\nrequire_specialist_skills = false", 1) +
 					"\n[maldrek.specialists]\nstorage = \"repo\"\ntailor_missing = \"auto\"\narchitect_handoff = \"off\"\nsubagent_authority_enforcement = \"enforce\"\n[maldrek.workflow]\nstate_machine = \"off\"\n"
 				r, h, e := initTestGitRepo(t, projTOML)
@@ -1187,6 +1192,7 @@ func TestGuardSubagentSpawnBindingAndCitation(t *testing.T) {
 
 		// Project Mode light (require_specialist_skills = false) allows explicit nonexistent Loaded skill:.
 		t.Run("project_light_allows_explicit_nonexistent", func(t *testing.T) {
+			t.Parallel()
 			lightTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "light"`+"\nrequire_specialist_skills = false", 1)
 			r, h, e := initTestGitRepo(t, lightTOML)
 			dec, err := EvaluateGuard(ctx, r, mustJSON(t, GuardInput{
@@ -1203,8 +1209,10 @@ func TestGuardSubagentSpawnBindingAndCitation(t *testing.T) {
 
 		// 2. Global Mode strict & standard (require_specialist_skills = false).
 		t.Run("global_mode_type_compat", func(t *testing.T) {
+			t.Parallel()
 			for _, profile := range []string{"strict", "standard"} {
 				t.Run("global_"+profile, func(t *testing.T) {
+					t.Parallel()
 					r, h, e := initTestGitRepo(t, "")
 					ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: h, Env: e})
 					if err != nil {
@@ -1629,6 +1637,7 @@ func TestGuardAntigravityProtojsonAndStopHook(t *testing.T) {
 	})
 
 	t.Run("AntigravityHarnessInstallCheckAndUserLevelMerge", func(t *testing.T) {
+		t.Parallel()
 		agRepo, agHome, agEnv := initTestGitRepo(t, strictTOML)
 		customHooks := "{\n  \"user-custom-hook\": {\n    \"Stop\": [{\"type\": \"command\", \"command\": \"echo custom\"}]\n  }\n}\n"
 		writeTestFile(t, filepath.Join(agRepo, ".agents", "hooks.json"), customHooks, 0o644)
@@ -1677,6 +1686,7 @@ func TestGuardAntigravityProtojsonAndStopHook(t *testing.T) {
 	})
 
 	t.Run("R2HardeningSEC3MixedPayloadAndC4PostConfigErrorFormat", func(t *testing.T) {
+		t.Parallel()
 		// SEC-3: Claude payload carrying extra camelCase keys (conversationId/workspacePaths)
 		// MUST stay HookFormatClaude and enforce Hard Ban #1.
 		mixedClaude := mustJSON(t, map[string]any{
@@ -1803,6 +1813,7 @@ func TestGuardAntigravityProtojsonAndStopHook(t *testing.T) {
 	})
 
 	t.Run("Wave4CRound2GuardAndCompactRegressions", func(t *testing.T) {
+		t.Parallel()
 		// W4C-R1-3: FormatGuardOutput active-freeze Stop+Continue exit codes & stderr across all 13 formats.
 		secretTok := "ghp" + "_" + strings.Repeat("aB3d", 9)
 		stopCont := GuardDecision{
@@ -2205,6 +2216,7 @@ func TestGuardBlockedNewGlobsPreToolUse(t *testing.T) {
 	})
 
 	t.Run("GlobalModeSkipsBlockedNewGlobs", func(t *testing.T) {
+		t.Parallel()
 		globalRepo := t.TempDir()
 		globalHome := t.TempDir()
 		globalEnv := map[string]string{
@@ -2511,6 +2523,7 @@ lightweight = "haiku"
 
 	// 9. B2/C4/swarm_monitor: effort floor, below-recommended advisory, verified spawn telemetry, and built-in swarm_monitor.
 	t.Run("effort_floor_rec_advisory_telemetry_and_swarm_monitor", func(t *testing.T) {
+		t.Parallel()
 		eRepo, eHome, eEnv := initTestGitRepo(t, strictTOML)
 		writeTestFile(t, filepath.Join(eRepo, ".maldrek", "specialists", "triage", "SKILL.md"),
 			makeValidGuardSpecialistSkill("triage", "", "standard", "high"), 0o644)
@@ -2668,6 +2681,7 @@ code-review = "Gemini Helium (High)"
 	})
 
 	t.Run("R3_VER_1_light_profile_advisory_distinguishes_below_floor_from_meets_floor", func(t *testing.T) {
+		t.Parallel()
 		lightTOML := strings.Replace(minimalProjectTOML, `profile = "standard"`, `profile = "light"`, 1) +
 			"\n[maldrek.specialists]\nmodel_floor_enforcement = \"advisory\"\n"
 
@@ -2814,6 +2828,7 @@ code-review = ["Domain-Only (Low)", "Domain-Only (Medium)"]
 	})
 
 	t.Run("auditor_model_floor_enforcement", func(t *testing.T) {
+		t.Parallel()
 		aRepo, aHome, aEnv := initTestGitRepo(t, strictTOML)
 		writeTestFile(t, filepath.Join(aRepo, ".maldrek", "specialists", "auditor", "SKILL.md"),
 			makeValidGuardSpecialistSkill("auditor", "", "frontier", "high"), 0o644)
@@ -2973,7 +2988,7 @@ func TestBatch2AConfigAntiTamperAndEveryCommitPRReceipt(t *testing.T) {
 		if err != nil {
 			t.Fatalf("config.Load: %v", err)
 		}
-		head := runTestGit(t, rnRepo, "rev-parse", "HEAD")
+		head := testutil.HeadOIDPureFS(t, rnRepo)
 		treeHash, _, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, rnRepo, "release/next", head, rnCfg)
 		if err != nil {
 			t.Fatalf("ComputeNonExemptTreeHash: %v", err)
@@ -3857,7 +3872,7 @@ security-audit = ["custom-sec-xhigh"]
 	writeTestFile(t, filepath.Join(repo, ".maldrek", "specialists", "security-audit", "SKILL.md"),
 		makeValidGuardSpecialistSkill("security-audit", "stewardkit-tailored-security-audit", "frontier", "xhigh"), 0o644)
 
-	runTestGit(t, repo, "checkout", "-b", "feat/c5-e2e")
+	testutil.SetBranchPureFS(t, repo, "feat/c5-e2e")
 	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\n", 0o644)
 	runTestGit(t, repo, "add", "app.go")
 	runTestGit(t, repo, "commit", "-m", "feat: add app")
@@ -3866,7 +3881,7 @@ security-audit = ["custom-sec-xhigh"]
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
 	}
-	headSHA := runTestGit(t, repo, "rev-parse", "HEAD")
+	headSHA := testutil.HeadOIDPureFS(t, repo)
 	treeHash, zeroChange, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
 	if err != nil || zeroChange {
 		t.Fatalf("ComputeNonExemptTreeHash = (%q, %v, %v)", treeHash, zeroChange, err)
@@ -4234,7 +4249,7 @@ flagship = ["opus-medium", "opus-high"]
 			makeValidGuardSpecialistSkill(spec.domain, spec.name, spec.tier, spec.effort), 0o644)
 	}
 
-	runTestGit(t, repo, "checkout", "-b", "feat/guard-arch-spec")
+	testutil.SetBranchPureFS(t, repo, "feat/guard-arch-spec")
 	opts := GuardOptions{
 		Event:   GuardEventPreToolUse,
 		Format:  HookFormatClaude,
@@ -4462,7 +4477,7 @@ flagship = ["opus-medium", "opus-high"]
 			t.Helper()
 			tomlCfg := minimalProjectTOML + "\n[maldrek.specialists]\narchitect_handoff = \"" + archHandoff + "\"\narchitect_provenance = \"enforce\"\n"
 			r, h, e := initTestGitRepo(t, tomlCfg)
-			runTestGit(t, r, "checkout", "-b", "feat/i7e-1-non-enforced")
+			testutil.SetBranchPureFS(t, r, "feat/i7e-1-non-enforced")
 			return r, h, e, GuardOptions{
 				Event:   GuardEventPreToolUse,
 				Format:  HookFormatClaude,
@@ -4594,7 +4609,7 @@ flagship = ["opus-medium", "opus-high"]
 		// Case 9: Global Mode multi-domain coding (backend+researcher) block vs. non-coding (researcher+code-review) silent allow.
 		t.Run("9_global_mode_multidomain_coding_vs_noncoding", func(t *testing.T) {
 			r, h, e := initTestGitRepo(t, "")
-			runTestGit(t, r, "checkout", "-b", "feat/i7e-1-global")
+			testutil.SetBranchPureFS(t, r, "feat/i7e-1-global")
 			ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: h, Env: e})
 			if err != nil {
 				t.Fatalf("config.UserConfigPath: %v", err)
@@ -4673,7 +4688,7 @@ architect_provenance = "enforce"
 			r, h, e := initTestGitRepo(t, tomlCfg)
 			writeTestFile(t, filepath.Join(r, ".maldrek", "specialists", "backend", "SKILL.md"),
 				makeValidGuardSpecialistSkill("backend", "stewardkit-tailored-backend", "standard", "medium"), 0o644)
-			runTestGit(t, r, "checkout", "-b", "feat/i7f-2-runtime-type")
+			testutil.SetBranchPureFS(t, r, "feat/i7f-2-runtime-type")
 			return r, h, e, GuardOptions{
 				Event:   GuardEventPreToolUse,
 				Format:  HookFormatClaude,
@@ -4970,7 +4985,7 @@ func TestGuardObservedSpawnsAllDomainsAndChainedEveryCommitPR(t *testing.T) {
 	}
 
 	// K5: chained gh pr create with distinct --base values verifies EVERY baseRef.
-	runTestGit(t, repo, "checkout", "-b", "feat/pr-bases")
+	testutil.SetBranchPureFS(t, repo, "feat/pr-bases")
 	writeTestFile(t, filepath.Join(repo, "changed.go"), "package changed\n", 0o644)
 	runTestGit(t, repo, "add", "changed.go")
 	runTestGit(t, repo, "commit", "-m", "feat: add changed.go")
@@ -5246,7 +5261,7 @@ func TestGuardGHPRCreateHeadAndCrossOSHasChdir(t *testing.T) {
 
 	t.Run("R4_K1_gh_pr_create_detached_head", func(t *testing.T) {
 		repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-		fullSHA := strings.TrimSpace(runTestGit(t, repo, "rev-parse", "HEAD"))
+		fullSHA := testutil.HeadOIDPureFS(t, repo)
 		cfgEnf := makeWorkflowTestConfig("strict")
 		cfgEnf.Git.PushPolicy = "every-commit"
 		cfgEnf.Workflow.SweepGate = "off"

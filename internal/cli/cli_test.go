@@ -30,6 +30,24 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/version"
 )
 
+func TestCLIHelperMain(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("MALDREK_TEST_CLI_HELPER") != "1" {
+		return
+	}
+	sep := -1
+	for i, arg := range os.Args {
+		if arg == "--" {
+			sep = i
+			break
+		}
+	}
+	if sep < 0 {
+		os.Exit(2)
+	}
+	os.Exit(cli.Run(os.Args[sep+1:], os.Stdout, os.Stderr))
+}
+
 func runCLI(t *testing.T, app *cli.App, args ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
@@ -466,7 +484,7 @@ protected_files = ["docs/intent.md", "devin_custom_protected.txt"]
 		initGitFixture(t, wsRepo, "main")
 		runGitFixture(t, wsRepo, "add", "-A")
 		runGitFixture(t, wsRepo, "commit", "-m", "initial")
-		runGitFixture(t, wsRepo, "checkout", "-b", "feat/devin-cwd-pin")
+		testutil.SetBranchPureFS(t, wsRepo, "feat/devin-cwd-pin")
 
 		// No --repo or positional repo arg: CLI must resolve wsRepo from Devin cwd.
 		for _, targetFile := range []string{"docs/intent.md", "devin_custom_protected.txt"} {
@@ -537,7 +555,7 @@ profile = "strict"
 		initGitFixture(t, fRepo, "main")
 		runGitFixture(t, fRepo, "add", "-A")
 		runGitFixture(t, fRepo, "commit", "-m", "initial")
-		runGitFixture(t, fRepo, "checkout", "-b", "feat/freeze-stop-pin")
+		testutil.SetBranchPureFS(t, fRepo, "feat/freeze-stop-pin")
 
 		if _, err := sweepreceipt.AcquireFreeze(context.Background(), fRepo, sweepreceipt.FreezeOptions{
 			HomeDir: fHome,
@@ -595,28 +613,30 @@ protected_files = ["docs/intent.md", "cwd_fallback_locked.txt"]
 		initGitFixture(t, cRepo, "main")
 		runGitFixture(t, cRepo, "add", "-A")
 		runGitFixture(t, cRepo, "commit", "-m", "initial")
-		runGitFixture(t, cRepo, "checkout", "-b", "feat/cwd-fallback-pin")
+		testutil.SetBranchPureFS(t, cRepo, "feat/cwd-fallback-pin")
 
-		// Build the real binary into cTmp so we can execute with cmd.Dir = cRepo
-		// without mutating the test process's global working directory (t.Parallel-safe).
-		binName := "stewardkit-cwd-test"
-		if runtime.GOOS == "windows" {
-			binName += ".exe"
-		}
-		binPath := filepath.Join(cTmp, binName)
-		buildCtx, buildCancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer buildCancel()
-		buildCmd := exec.CommandContext(buildCtx, "go", "build", "-o", binPath, "../../cmd/maldrek")
-		if buildOut, err := buildCmd.CombinedOutput(); err != nil {
-			t.Fatalf("go build maldrek failed: %v\n%s", err, string(buildOut))
+		// Reuse the compiled test binary via TestCLIHelperMain so we can execute with
+		// cmd.Dir = cRepo without spawning `go build` or mutating the process cwd.
+		selfBin, err := os.Executable()
+		if err != nil {
+			t.Fatalf("os.Executable failed: %v", err)
 		}
 
 		runInCwd := func(stdin string, args ...string) (int, string, string) {
 			t.Helper()
 			runCtx, runCancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer runCancel()
-			cmd := exec.CommandContext(runCtx, binPath, args...)
+			cmdArgs := append([]string{"-test.run=^TestCLIHelperMain$", "--"}, args...)
+			cmd := exec.CommandContext(runCtx, selfBin, cmdArgs...)
 			cmd.Dir = cRepo
+			env := make([]string, 0, len(os.Environ())+1)
+			for _, kv := range os.Environ() {
+				if strings.HasPrefix(kv, "MALDREK_ROOT=") {
+					continue
+				}
+				env = append(env, kv)
+			}
+			cmd.Env = append(env, "MALDREK_TEST_CLI_HELPER=1")
 			cmd.Stdin = strings.NewReader(stdin)
 			var outBuf, errBuf bytes.Buffer
 			cmd.Stdout = &outBuf
@@ -1356,7 +1376,7 @@ func ComputeInvoiceTotal(prices []int, discountPct int, taxRate int) int {
 		runGitFixture(t, repoDir, "add", "-A")
 		runGitFixture(t, repoDir, "commit", "-m", "add peer")
 
-		runGitFixture(t, repoDir, "checkout", "-b", "feat/sec-file")
+		testutil.SetBranchPureFS(t, repoDir, "feat/sec-file")
 		addedFile := filepath.Join(repoDir, "pkg", "added_"+tok+".go")
 		if err := os.WriteFile(addedFile, []byte(helperSrc), 0o644); err != nil {
 			t.Fatal(err)
@@ -1748,7 +1768,7 @@ func isEven(n int) bool {
 	initGitFixture(t, repo, "main")
 	runGitFixture(t, repo, "add", "-A")
 	runGitFixture(t, repo, "commit", "-m", "initial")
-	runGitFixture(t, repo, "checkout", "-b", "feat/simplify-cli")
+	testutil.SetBranchPureFS(t, repo, "feat/simplify-cli")
 	writeFixtureFile(t, repo, "src/extra.go", `package app
 
 func redundantCheck(x int) bool {
@@ -1860,7 +1880,7 @@ performance_audit_mode = "off"
 		initGitFixture(t, fRepo, "main")
 		runGitFixture(t, fRepo, "add", "-A")
 		runGitFixture(t, fRepo, "commit", "-m", "initial")
-		runGitFixture(t, fRepo, "checkout", "-b", "feat/force-audit-cli")
+		testutil.SetBranchPureFS(t, fRepo, "feat/force-audit-cli")
 		writeFixtureFile(t, fRepo, "notes.txt", "hello world updated\n")
 		runGitFixture(t, fRepo, "add", "-A")
 		runGitFixture(t, fRepo, "commit", "-m", "update notes")
@@ -2508,6 +2528,7 @@ func TestCLIDoctorAndCompactReminderUpdateChecks(t *testing.T) {
 }
 
 func TestSyncCLIMigratesRepoHooksGitHooksAndSpecialistMetadata(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	// Pure-FS minimal git repo fixture (no shelling out to git).
 	if err := os.MkdirAll(filepath.Join(repo, ".git", "hooks"), 0o755); err != nil {
@@ -2716,6 +2737,7 @@ func TestInstallGlobalNoHooksStillDeduplicatesAntigravityHooks(t *testing.T) {
 }
 
 func TestSyncCLICoexistingCustomHookPreservedAndSharedConfigIsolation(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	testutil.WriteMinimalGitDirPureFS(t, repo, "main")
 

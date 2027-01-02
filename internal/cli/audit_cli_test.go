@@ -10,6 +10,7 @@ import (
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func TestAuditCLI_LifecycleCarryForwardAndExitCodes(t *testing.T) {
@@ -32,7 +33,7 @@ func TestAuditCLI_LifecycleCarryForwardAndExitCodes(t *testing.T) {
 	writeFixtureFile(t, repo, "pkg/alpha.go", "package pkg\nfunc Alpha() int { return 1 }\n")
 	writeFixtureFile(t, repo, "README.md", "# Demo\n\nInitial docs.\n")
 	cmInitGitRepo(t, repo, "main", true)
-	runGitFixture(t, repo, "checkout", "-b", "feat/audit-cli")
+	testutil.SetBranchPureFS(t, repo, "feat/audit-cli")
 	writeFixtureFile(t, repo, "pkg/alpha.go", "package pkg\nfunc Alpha() int { return 2 }\n")
 	writeFixtureFile(t, repo, "README.md", "# Demo\n\nUpdated user docs.\n")
 	runGitFixture(t, repo, "add", "-A")
@@ -203,7 +204,7 @@ func TestAuditCLI_LifecycleCarryForwardAndExitCodes(t *testing.T) {
 		}
 		writeFixtureFile(t, strictRepo, "README.md", "# Strict Demo\n\nInitial docs.\n")
 		cmInitGitRepo(t, strictRepo, "main", true)
-		runGitFixture(t, strictRepo, "checkout", "-b", "feat/strict-stamp-roundtrip")
+		testutil.SetBranchPureFS(t, strictRepo, "feat/strict-stamp-roundtrip")
 		writeFixtureFile(t, strictRepo, "README.md", "# Strict Demo\n\nUpdated docs.\n")
 		runGitFixture(t, strictRepo, "add", "-A")
 		runGitFixture(t, strictRepo, "commit", "-m", "update readme")
@@ -318,7 +319,7 @@ func TestSweepPrepForceDocsClarityAndReceiptVerify(t *testing.T) {
 	}
 	writeFixtureFile(t, repo, "src/app.go", "package src\nfunc Run() int { return 1 }\n")
 	cmInitGitRepo(t, repo, "main", true)
-	runGitFixture(t, repo, "checkout", "-b", "feat/force-dc")
+	testutil.SetBranchPureFS(t, repo, "feat/force-dc")
 	writeFixtureFile(t, repo, "src/app.go", "package src\nfunc Run() int { return 2 }\n")
 	runGitFixture(t, repo, "add", "-A")
 	runGitFixture(t, repo, "commit", "-m", "code change")
@@ -389,7 +390,7 @@ func TestAuditCLI_GlobalAndExcludedModesAndDocsClarityMatrix(t *testing.T) {
 	globalRepo := filepath.Join(tmp, "global_repo")
 	writeFixtureFile(t, globalRepo, "README.md", "# Global Demo\n")
 	cmInitGitRepo(t, globalRepo, "main", true)
-	runGitFixture(t, globalRepo, "checkout", "-b", "feat/global-audit")
+	testutil.SetBranchPureFS(t, globalRepo, "feat/global-audit")
 	writeFixtureFile(t, globalRepo, "README.md", "# Global Demo\nUpdated.\n")
 	runGitFixture(t, globalRepo, "add", "-A")
 	runGitFixture(t, globalRepo, "commit", "-m", "update readme")
@@ -445,7 +446,7 @@ func TestAuditCLI_CustomRubricRoundTripAndGlobalSubdir(t *testing.T) {
 	writeFixtureFile(t, projRepo, "docs/custom.md", "# Custom Rubric\nVerify clarity.\n")
 	writeFixtureFile(t, projRepo, "pkg/item.go", "package pkg\nfunc Item() int { return 1 }\n")
 	cmInitGitRepo(t, projRepo, "main", true)
-	runGitFixture(t, projRepo, "checkout", "-b", "feat/custom-rubric")
+	testutil.SetBranchPureFS(t, projRepo, "feat/custom-rubric")
 	writeFixtureFile(t, projRepo, "pkg/item.go", "package pkg\nfunc Item() int { return 2 }\n")
 	runGitFixture(t, projRepo, "add", "-A")
 	runGitFixture(t, projRepo, "commit", "-m", "update item")
@@ -489,7 +490,7 @@ func TestAuditCLI_CustomRubricRoundTripAndGlobalSubdir(t *testing.T) {
 	writeFixtureFile(t, globalRepo, "README.md", "# Root\nInitial.\n")
 	writeFixtureFile(t, globalRepo, "sub/pkg/a.go", "package pkg\nfunc A() {}\n")
 	cmInitGitRepo(t, globalRepo, "main", true)
-	runGitFixture(t, globalRepo, "checkout", "-b", "feat/global-subdir")
+	testutil.SetBranchPureFS(t, globalRepo, "feat/global-subdir")
 	writeFixtureFile(t, globalRepo, "README.md", "# Root\nUpdated.\n")
 	writeFixtureFile(t, globalRepo, "sub/pkg/a.go", "package pkg\nfunc A2() {}\n")
 	runGitFixture(t, globalRepo, "add", "-A")

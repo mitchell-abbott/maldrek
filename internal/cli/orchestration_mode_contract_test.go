@@ -22,6 +22,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepprep"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func omcAmpleDisk(_ string) (float64, error) {
@@ -65,11 +66,18 @@ func omcMakeKit(t *testing.T, root string) string {
 
 func omcInitGitWithFeatureCommit(t *testing.T, repo, branch string) {
 	t.Helper()
-	writeFixtureFile(t, repo, "src/service.py", "VALUE = 1\n")
-	initGitFixture(t, repo, "main")
-	runGitFixture(t, repo, "add", "-A")
-	runGitFixture(t, repo, "commit", "-m", "initial")
-	runGitFixture(t, repo, "checkout", "-b", branch)
+	testutil.CloneSeededGitRepo(t, repo, "cli-omc-initial", "main", func(t testing.TB, tpl string) {
+		p := filepath.Join(tpl, "src", "service.py")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("VALUE = 1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		testutil.RunGit(t, tpl, "add", "-A")
+		testutil.RunGit(t, tpl, "commit", "-m", "initial")
+	})
+	testutil.SetBranchPureFS(t, repo, branch)
 	writeFixtureFile(t, repo, "src/service.py", "VALUE = 2\n")
 	runGitFixture(t, repo, "add", "-A")
 	runGitFixture(t, repo, "commit", "-m", "update service")
@@ -1140,7 +1148,7 @@ func TestOrchestrationModeMatrixSweepPrepSimplify(t *testing.T) {
 	initGitFixture(t, repo, "main")
 	runGitFixture(t, repo, "add", "-A")
 	runGitFixture(t, repo, "commit", "-m", "initial")
-	runGitFixture(t, repo, "checkout", "-b", "feat/orch-simplify")
+	testutil.SetBranchPureFS(t, repo, "feat/orch-simplify")
 	writeFixtureFile(t, repo, "src/svc.go", "package svc\nfunc check(x int) bool {\n\tif x > 1 {\n\t\treturn true\n\t}\n\treturn false\n}\n")
 	runGitFixture(t, repo, "add", "-A")
 	runGitFixture(t, repo, "commit", "-m", "update svc")
@@ -1501,7 +1509,7 @@ func TestSingleAgentMultiLaneSequentialGuidanceContract(t *testing.T) {
 	}
 	runGitFixture(t, repo, "add", "-A")
 	runGitFixture(t, repo, "commit", "-m", "init")
-	runGitFixture(t, repo, "checkout", "-b", "feat/sa-multilane")
+	testutil.SetBranchPureFS(t, repo, "feat/sa-multilane")
 	for _, pkg := range []string{"pkgA", "pkgB", "pkgC", "pkgD", "pkgE"} {
 		writeFixtureFile(t, repo, pkg+"/file.go", "package "+strings.ToLower(pkg)+"\n"+strings.Repeat("// payload line\n", 120))
 	}

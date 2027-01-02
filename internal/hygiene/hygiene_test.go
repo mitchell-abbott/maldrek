@@ -96,11 +96,12 @@ func newTestRepo(t *testing.T) (repo, home, stateDir, cacheDir string, cfg *conf
 }
 
 func TestCleanStateBranchAndWorktreeProtection(t *testing.T) {
+	t.Parallel()
 	repo, _, stateDir, _, _, opts := newTestRepo(t)
 	now := opts.Now()
 
 	// Create merged branch, active unmerged branch, and linked worktree branch.
-	testutil.RunGit(t, repo, "checkout", "-b", "feat/merged")
+	testutil.SetBranchPureFS(t, repo, "feat/merged")
 	testutil.CommitFile(t, repo, "merged.txt", "ok\n", "merged commit")
 	testutil.RunGit(t, repo, "checkout", "main")
 	testutil.RunGit(t, repo, "merge", "--no-ff", "feat/merged", "-m", "merge feat/merged")
@@ -112,7 +113,7 @@ func TestCleanStateBranchAndWorktreeProtection(t *testing.T) {
 		testutil.RunGit(t, repo, "worktree", "remove", "--force", wtDir)
 	})
 
-	testutil.RunGit(t, repo, "checkout", "-b", "feat/current")
+	testutil.SetBranchPureFS(t, repo, "feat/current")
 	testutil.CommitFile(t, repo, "cur.txt", "wip\n", "wip")
 
 	// Seed specs, workflow, and compaction entries.
@@ -187,13 +188,13 @@ func TestCleanStateBranchAndWorktreeProtection(t *testing.T) {
 		r, _, sd, _, _, baseOpts := newTestRepo(t)
 		ts := baseOpts.Now()
 
-		testutil.RunGit(t, r, "checkout", "-b", "release/next")
+		testutil.SetBranchPureFS(t, r, "release/next")
 		testutil.CommitFile(t, r, "release.txt", "release\n", "release base commit")
-		testutil.RunGit(t, r, "checkout", "-b", "feat/merged-into-release")
+		testutil.SetBranchPureFS(t, r, "feat/merged-into-release")
 		testutil.CommitFile(t, r, "mr.txt", "merged\n", "merged into release")
 		testutil.RunGit(t, r, "checkout", "release/next")
 		testutil.RunGit(t, r, "merge", "--no-ff", "feat/merged-into-release", "-m", "merge into release/next")
-		testutil.RunGit(t, r, "checkout", "-b", "feat/current")
+		testutil.SetBranchPureFS(t, r, "feat/current")
 		testutil.CommitFile(t, r, "wip.txt", "wip\n", "wip on current")
 
 		sdSpecs := filepath.Join(sd, "specs")
@@ -261,13 +262,13 @@ func TestCleanStateBranchAndWorktreeProtection(t *testing.T) {
 		r, _, sd, _, _, baseOpts := newTestRepo(t)
 		ts := baseOpts.Now()
 
-		testutil.RunGit(t, r, "checkout", "-b", "feat/part-1")
+		testutil.SetBranchPureFS(t, r, "feat/part-1")
 		testutil.CommitFile(t, r, "p1.txt", "part1\n", "part 1 commit")
-		testutil.RunGit(t, r, "checkout", "-b", "feat/merged-into-part1")
+		testutil.SetBranchPureFS(t, r, "feat/merged-into-part1")
 		testutil.CommitFile(t, r, "mp1.txt", "merged\n", "merged into part 1")
 		testutil.RunGit(t, r, "checkout", "feat/part-1")
 		testutil.RunGit(t, r, "merge", "--no-ff", "feat/merged-into-part1", "-m", "merge into feat/part-1")
-		testutil.RunGit(t, r, "checkout", "-b", "feat/part-2")
+		testutil.SetBranchPureFS(t, r, "feat/part-2")
 		testutil.CommitFile(t, r, "p2.txt", "part2\n", "part 2 commit")
 
 		sdSpecs := filepath.Join(sd, "specs")
@@ -315,11 +316,11 @@ func TestCleanStateBranchAndWorktreeProtection(t *testing.T) {
 		ts := baseOpts.Now()
 		tsStr := ts.Format(time.RFC3339)
 
-		testutil.RunGit(t, r, "checkout", "-b", "release/next")
+		testutil.SetBranchPureFS(t, r, "release/next")
 		testutil.CommitFile(t, r, "release.txt", "release\n", "release commit")
 		testutil.RunGit(t, r, "update-ref", "refs/remotes/origin/release/next", "refs/heads/release/next")
 		testutil.RunGit(t, r, "update-ref", "refs/remotes/upstream/release/next", "refs/heads/release/next")
-		testutil.RunGit(t, r, "checkout", "-b", "feat/current")
+		testutil.SetBranchPureFS(t, r, "feat/current")
 		testutil.CommitFile(t, r, "wip.txt", "wip\n", "wip commit")
 
 		sdSpecs := filepath.Join(sd, "specs")
@@ -413,6 +414,7 @@ func TestCleanStateBranchAndWorktreeProtection(t *testing.T) {
 }
 
 func TestCleanCompactionTTLAndCaps(t *testing.T) {
+	t.Parallel()
 	repo, _, stateDir, _, _, opts := newTestRepo(t)
 	now := opts.Now()
 	compDir := filepath.Join(stateDir, "compaction")
@@ -450,6 +452,7 @@ func TestCleanCompactionTTLAndCaps(t *testing.T) {
 }
 
 func TestCleanSweepsReceiptsLocksAndActiveFreeze(t *testing.T) {
+	t.Parallel()
 	repo, _, stateDir, _, cfg, opts := newTestRepo(t)
 	now := opts.Now()
 	sweepsDir := filepath.Join(stateDir, "sweeps")
@@ -526,7 +529,7 @@ func TestCleanSweepsReceiptsLocksAndActiveFreeze(t *testing.T) {
 
 		const subTOML = "[maldrek]\nprofile = \"standard\"\n[maldrek.git]\ndefault_branch = \"main\"\n[maldrek.hygiene]\nreceipt_ttl_days = 14\n"
 		testutil.CommitFile(t, mono, "services/api/.maldrek.toml", subTOML, "add api subproject config")
-		testutil.RunGit(t, mono, "checkout", "-b", "feat/api-change")
+		testutil.SetBranchPureFS(t, mono, "feat/api-change")
 		testutil.CommitFile(t, mono, "services/api/app.go", "package api\nfunc Run() int { return 1 }\n", "edit api")
 		testutil.CommitFile(t, mono, "services/web/other.go", "package web\nfunc Other() int { return 2 }\n", "edit web")
 
@@ -779,6 +782,7 @@ func TestCleanTempsAndValidationRejections(t *testing.T) {
 }
 
 func TestCleanModeExcludedAndGlobalNonGit(t *testing.T) {
+	t.Parallel()
 	// Excluded mode: strict zero-I/O no-op.
 	exRepo := t.TempDir()
 	exCfg := &config.Config{Mode: config.ModeExcluded}
@@ -833,6 +837,7 @@ func TestCleanModeExcludedAndGlobalNonGit(t *testing.T) {
 }
 
 func TestInspectStateDiskUsageAndRedaction(t *testing.T) {
+	t.Parallel()
 	repo, _, stateDir, cacheDir, _, opts := newTestRepo(t)
 	now := opts.Now()
 
@@ -909,7 +914,7 @@ func TestCleanStateFailClosedProtectionAndCorruptMetadata(t *testing.T) {
 		now := opts.Now()
 
 		// Main worktree checks out a non-default feature branch.
-		testutil.RunGit(t, repo, "checkout", "-b", "feat/main-wt")
+		testutil.SetBranchPureFS(t, repo, "feat/main-wt")
 		testutil.CommitFile(t, repo, "main-wt.txt", "ok\n", "main wt")
 
 		// Linked worktree on a separate branch.
@@ -1021,6 +1026,7 @@ func TestCleanEmptyStateAndCacheFastPaths(t *testing.T) {
 }
 
 func TestCleanExplicitTempPathsProtectsBarProtectedFiles(t *testing.T) {
+	t.Parallel()
 	repo, _, _, _, cfg, opts := newTestRepo(t)
 	now := opts.Now()
 	cfg.Bar.ProtectedFiles = []string{"./docs/intent.md", "secrets-dir/"}
@@ -1080,15 +1086,16 @@ func TestCleanExplicitTempPathsProtectsBarProtectedFiles(t *testing.T) {
 }
 
 func TestCleanAuditsDirAndDiskUsage(t *testing.T) {
+	t.Parallel()
 	repo, home, stateDir, _, _, opts := newTestRepo(t)
 	now := opts.Now()
 
 	// Create merged branch and current branch.
-	testutil.RunGit(t, repo, "checkout", "-b", "feat/merged-audit")
+	testutil.SetBranchPureFS(t, repo, "feat/merged-audit")
 	testutil.CommitFile(t, repo, "merged-audit.txt", "ok\n", "merged commit")
 	testutil.RunGit(t, repo, "checkout", "main")
 	testutil.RunGit(t, repo, "merge", "--no-ff", "feat/merged-audit", "-m", "merge feat/merged-audit")
-	testutil.RunGit(t, repo, "checkout", "-b", "feat/current-audit")
+	testutil.SetBranchPureFS(t, repo, "feat/current-audit")
 	testutil.CommitFile(t, repo, "cur-audit.txt", "wip\n", "wip")
 
 	auditsDir := filepath.Join(stateDir, "audits")

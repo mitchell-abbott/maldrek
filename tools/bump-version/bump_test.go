@@ -202,6 +202,7 @@ maldrek_version: "1.2.3"
 }
 
 func TestParseSemVerValidAndInvalid(t *testing.T) {
+	t.Parallel()
 	valid := []struct {
 		in   string
 		want SemVer
@@ -240,6 +241,7 @@ func TestParseSemVerValidAndInvalid(t *testing.T) {
 }
 
 func TestBumpPatchUpdatesFilesAndKeepsSecurityMinorValid(t *testing.T) {
+	t.Parallel()
 	repo := makeFixtureRepo(t, fixtureOpts{
 		version:                "0.9.0",
 		unreleasedNotes:        "### Added\n\n- Added Go tooling.\n",
@@ -414,6 +416,7 @@ func TestBumpPatchUpdatesFilesAndKeepsSecurityMinorValid(t *testing.T) {
 }
 
 func TestBumpMinorAndMajorUpdateSecurityAndMarketplace(t *testing.T) {
+	t.Parallel()
 	repo := makeFixtureRepo(t, fixtureOpts{
 		version:                "0.9.0",
 		unreleasedNotes:        "### Added\n\n- Minor bump.\n",
@@ -476,6 +479,7 @@ func TestBumpMinorAndMajorUpdateSecurityAndMarketplace(t *testing.T) {
 }
 
 func TestExplicitVersionAndNonIncreasingRejection(t *testing.T) {
+	t.Parallel()
 	repo := makeFixtureRepo(t, fixtureOpts{
 		version:         "0.9.0",
 		unreleasedNotes: "### Added\n\n- Go rewrite.\n",
@@ -505,6 +509,7 @@ func TestExplicitVersionAndNonIncreasingRejection(t *testing.T) {
 }
 
 func TestInvalidDateRejectedBeforeWriting(t *testing.T) {
+	t.Parallel()
 	repo := makeFixtureRepo(t, fixtureOpts{
 		version:         "0.9.0",
 		unreleasedNotes: "### Added\n\n- Entry.\n",
@@ -529,6 +534,7 @@ func TestInvalidDateRejectedBeforeWriting(t *testing.T) {
 }
 
 func TestEmptyUnreleasedRejectedUnlessAllowEmptyChangelog(t *testing.T) {
+	t.Parallel()
 	repo := makeFixtureRepo(t, fixtureOpts{version: "0.9.0", unreleasedNotes: ""})
 	before := readBytes(t, repo, versionGoRel)
 
@@ -553,6 +559,7 @@ func TestEmptyUnreleasedRejectedUnlessAllowEmptyChangelog(t *testing.T) {
 }
 
 func TestDuplicateChangelogVersionRejected(t *testing.T) {
+	t.Parallel()
 	repo := makeFixtureRepo(t, fixtureOpts{
 		version:         "0.9.0",
 		unreleasedNotes: "### Added\n\n- Something.\n",
@@ -577,6 +584,7 @@ func TestDuplicateChangelogVersionRejected(t *testing.T) {
 }
 
 func TestDryRunValidatesWithoutModifyingFiles(t *testing.T) {
+	t.Parallel()
 	repo := makeFixtureRepo(t, fixtureOpts{
 		version:         "0.9.0",
 		unreleasedNotes: "### Added\n\n- Dry run test.\n",
@@ -606,6 +614,7 @@ func TestDryRunValidatesWithoutModifyingFiles(t *testing.T) {
 }
 
 func TestCheckPassesAndDetectsDriftAcrossAllManagedFiles(t *testing.T) {
+	t.Parallel()
 	repo := makeFixtureRepo(t, fixtureOpts{
 		version:                "0.9.0",
 		extraMarketplacePlugin: true,
@@ -782,6 +791,7 @@ func TestCheckPassesAndDetectsDriftAcrossAllManagedFiles(t *testing.T) {
 }
 
 func TestExtractNotesReturnsTrimmedBodyAndRejectsMissingOrEmpty(t *testing.T) {
+	t.Parallel()
 	repo := makeFixtureRepo(t, fixtureOpts{version: "0.9.0"})
 
 	var outMid, errMid bytes.Buffer
@@ -830,6 +840,7 @@ func TestExtractNotesReturnsTrimmedBodyAndRejectsMissingOrEmpty(t *testing.T) {
 }
 
 func TestCRLFLineEndingsPreservedAcrossAllFiles(t *testing.T) {
+	t.Parallel()
 	repo := makeFixtureRepo(t, fixtureOpts{
 		version:         "0.9.0",
 		unreleasedNotes: "### Added\n\n- Windows CRLF check.\n",
@@ -967,6 +978,7 @@ func TestAtomicPrevalidationAndRollbackOnMidWriteFailure(t *testing.T) {
 }
 
 func TestChangelogPreservesLeadingIndentationAndRejectsWhitespaceOnly(t *testing.T) {
+	t.Parallel()
 	indentedNotes := "    maldrek doctor --json\n    maldrek check-tests\n\n- Regular follow-up bullet.\n"
 	repo := makeFixtureRepo(t, fixtureOpts{
 		version:         "0.9.0",
@@ -1001,6 +1013,7 @@ func TestChangelogPreservesLeadingIndentationAndRejectsWhitespaceOnly(t *testing
 }
 
 func TestBumpOnlyFlagsAndMutuallyExclusiveModesRejected(t *testing.T) {
+	t.Parallel()
 	repo := makeFixtureRepo(t, fixtureOpts{version: "0.9.0"})
 
 	// Mutually exclusive mode pairs rejected.
@@ -1093,6 +1106,7 @@ func initGitFixtureRepo(t *testing.T, repo string) {
 }
 
 func TestManifestHashMatchesBumpResultAndVerifyManifestHash(t *testing.T) {
+	t.Parallel()
 	repo := makeFixtureRepo(t, fixtureOpts{
 		version:         "1.2.0",
 		unreleasedNotes: "### Added\n\n- Manifest hash parity test.\n",
@@ -1257,6 +1271,7 @@ func TestManifestHashMatchesBumpResultAndVerifyManifestHash(t *testing.T) {
 }
 
 func TestVerifyOnlyManagedDirtyAndPorcelainParsing(t *testing.T) {
+	t.Parallel()
 	t.Run("ParseGitStatusPorcelainV1Z", func(t *testing.T) {
 		gotEmpty, err := parseGitStatusPorcelainV1Z("")
 		if err != nil || gotEmpty == nil || len(gotEmpty) != 0 {
@@ -1436,6 +1451,7 @@ func TestVerifyOnlyManagedDirtyAndPorcelainParsing(t *testing.T) {
 }
 
 func TestListManagedFilesSortedAndSymlinkChecked(t *testing.T) {
+	t.Parallel()
 	// Without specialists: exact 7 sorted static managed files.
 	repoNoSpec := makeFixtureRepo(t, fixtureOpts{version: "1.2.0"})
 	wantBase := append([]string(nil), AllManagedFiles...)
@@ -1485,6 +1501,7 @@ func TestListManagedFilesSortedAndSymlinkChecked(t *testing.T) {
 }
 
 func TestCheckValidatesChangelogKeepAChangelogInvariants(t *testing.T) {
+	t.Parallel()
 	baseRepo := makeFixtureRepo(t, fixtureOpts{version: "0.9.0"})
 
 	// Verify CHANGELOG.md is included in checked_files on valid repo.

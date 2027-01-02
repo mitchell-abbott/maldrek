@@ -10,6 +10,7 @@ import (
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/cli"
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func evalPath(t *testing.T, p string) string {
@@ -70,7 +71,7 @@ func setupProjectGitRepo(t *testing.T, dir string) {
 
 	runGitFixture(t, dir, "add", ".")
 	runGitFixture(t, dir, "commit", "-m", "initial commit")
-	runGitFixture(t, dir, "checkout", "-b", "feat/stage5-parity")
+	testutil.SetBranchPureFS(t, dir, "feat/stage5-parity")
 }
 
 func TestStage5All16SubcommandsRegistered(t *testing.T) {
@@ -1497,7 +1498,7 @@ func TestSweepStampAndVerifyCLI(t *testing.T) {
 	writeFixtureFile(t, repo, "src/base_calc.py", basePy)
 	runGitFixture(t, repo, "add", ".")
 	runGitFixture(t, repo, "commit", "-m", "add base_calc on main")
-	runGitFixture(t, repo, "checkout", "-b", "feat/cli-receipt-flow")
+	testutil.SetBranchPureFS(t, repo, "feat/cli-receipt-flow")
 
 	clonePy := `def filter_scores(items, low_bound, high_bound):
     kept = []

@@ -16,6 +16,7 @@ import (
 )
 
 func TestHarnessHookRegistryAndInstallCheckAll17Harnesses(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("RegistryMatchesCanonicalHarnesses17OrderAndCounts", func(t *testing.T) {

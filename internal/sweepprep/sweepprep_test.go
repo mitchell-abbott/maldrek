@@ -80,32 +80,65 @@ func initProjectRepo(t *testing.T, baseDir string, mutCfg func(*config.Config)) 
 	if err := os.MkdirAll(home, 0o755); err != nil {
 		t.Fatalf("mkdir home: %v", err)
 	}
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatalf("mkdir repo: %v", err)
-	}
 
-	cfg, err := config.DefaultConfigForProfile("standard")
-	if err != nil {
-		t.Fatalf("default config: %v", err)
-	}
-	cfg.Bar.RequireTestsDocParity = false
-	cfg.Hygiene.MinFreeDiskGB = 0
-	cfg.Git.DefaultBranch = "main"
+	testutil.CloneSeededGitRepo(t, repo, "sweepprep-project-repo-v1", "main", func(seedT testing.TB, seedRepo string) {
+		seedCfg, err := config.DefaultConfigForProfile("standard")
+		if err != nil {
+			seedT.Fatalf("default config: %v", err)
+		}
+		seedCfg.Bar.RequireTestsDocParity = false
+		seedCfg.Hygiene.MinFreeDiskGB = 0
+		seedCfg.Git.DefaultBranch = "main"
+		if _, err := config.WriteConfig(seedRepo, seedCfg, false); err != nil {
+			seedT.Fatalf("write config: %v", err)
+		}
+		if _, err := installer.SyncRepo(context.Background(), seedRepo, installer.SyncOptions{Config: seedCfg}); err != nil {
+			seedT.Fatalf("sync repo: %v", err)
+		}
+
+		seedFiles := map[string]string{
+			filepath.Join(seedRepo, "src", "app.py"):            "def greet() -> str:\n    return 'hello'\n",
+			filepath.Join(seedRepo, "docs", "findings.md"):      "# Findings\n",
+			filepath.Join(seedRepo, "docs", "nits", "style.md"): "# Style Nits\n",
+		}
+		for p, content := range seedFiles {
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				seedT.Fatalf("mkdir %s: %v", filepath.Dir(p), err)
+			}
+			if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+				seedT.Fatalf("write %s: %v", p, err)
+			}
+		}
+
+		gitEnv := []string{
+			"GIT_AUTHOR_NAME=Test Author",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test Author",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		}
+		testutil.RunGitWithEnv(seedT, seedRepo, gitEnv, "add", "-A")
+		testutil.RunGitWithEnv(seedT, seedRepo, gitEnv, "commit", "-m", "initial commit")
+	})
+
 	if mutCfg != nil {
+		cfg, err := config.DefaultConfigForProfile("standard")
+		if err != nil {
+			t.Fatalf("default config: %v", err)
+		}
+		cfg.Bar.RequireTestsDocParity = false
+		cfg.Hygiene.MinFreeDiskGB = 0
+		cfg.Git.DefaultBranch = "main"
 		mutCfg(cfg)
+		if _, err := config.WriteConfig(repo, cfg, false); err != nil {
+			t.Fatalf("write config: %v", err)
+		}
+		if _, err := installer.SyncRepo(context.Background(), repo, installer.SyncOptions{Config: cfg}); err != nil {
+			t.Fatalf("sync repo: %v", err)
+		}
+		runGitTest(t, repo, "add", "-A")
+		runGitTest(t, repo, "commit", "--amend", "--no-edit")
 	}
-	if _, err := config.WriteConfig(repo, cfg, false); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
-	if _, err := installer.SyncRepo(context.Background(), repo, installer.SyncOptions{Config: cfg}); err != nil {
-		t.Fatalf("sync repo: %v", err)
-	}
-
-	writeFile(t, filepath.Join(repo, "src", "app.py"), "def greet() -> str:\n    return 'hello'\n")
-	writeFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n")
-	writeFile(t, filepath.Join(repo, "docs", "nits", "style.md"), "# Style Nits\n")
-
-	initGitMainAndBranch(t, repo, "initial commit", "feat/work")
+	testutil.SetBranchPureFS(t, repo, "feat/work")
 
 	return home, repo
 }
@@ -357,7 +390,7 @@ func TestPrepareSweepDirtyTreeDefaultBranchAndDetachedHead(t *testing.T) {
 	// - default fails working_tree (FAIL)
 	// - AllowDirty: true downgrades working_tree to WARN (rep.OK == true)
 	// - Freeze: true + AllowDirty: true still fails closed (--freeze requires clean tree)
-	runGitTest(t, repo, "checkout", "-b", "feat/dirty-preview")
+	testutil.SetBranchPureFS(t, repo, "feat/dirty-preview")
 	repFeatDirty, err := PrepareSweep(context.Background(), repo, SweepOptions{
 		HomeDir:     home,
 		DiskUsageFn: ampleDisk,
@@ -398,7 +431,7 @@ func TestPrepareSweepDirtyTreeDefaultBranchAndDetachedHead(t *testing.T) {
 
 	// Detached HEAD should pass branch_target.
 	_ = os.Remove(filepath.Join(repo, "untracked.txt"))
-	headSHA := runGitTest(t, repo, "rev-parse", "HEAD")
+	headSHA := testutil.HeadOIDPureFS(t, repo)
 	runGitTest(t, repo, "checkout", "--detach", headSHA)
 	repDetached, err := PrepareSweep(context.Background(), repo, SweepOptions{
 		HomeDir:     home,
@@ -423,7 +456,7 @@ func TestPrepareSweepPrevSHAAndGrepValidation(t *testing.T) {
 	writeFile(t, filepath.Join(repo, "src", "app.py"), "def first_step() -> str:\n    return 'v1'\n")
 	runGitTest(t, repo, "add", "-A")
 	runGitTest(t, repo, "commit", "-m", "checkpoint 1")
-	prevSHA := runGitTest(t, repo, "rev-parse", "HEAD")
+	prevSHA := testutil.HeadOIDPureFS(t, repo)
 
 	writeFile(t, filepath.Join(repo, "src", "app.py"), "def first_step() -> str:\n    return 'v2'\n\ndef second_step() -> str:\n    return 'fix'\n")
 	runGitTest(t, repo, "add", "-A")
@@ -539,7 +572,7 @@ func TestPrepareSweepSecretRedactionAcrossBundleAndJSON(t *testing.T) {
 		writeFile(t, filepath.Join(repo2, "src", "base.py"), "BASE = 1\n")
 		runGitTest(t, repo2, "add", "-A")
 		runGitTest(t, repo2, "commit", "-m", "base commit on branch")
-		prevSHA := strings.TrimSpace(runGitTest(t, repo2, "rev-parse", "HEAD"))
+		prevSHA := testutil.HeadOIDPureFS(t, repo2)
 
 		// Embed synthetic token in both file name (for DiffStat/IncrementalDiffStat) and file body (for DiffText/IncrementalDiffText).
 		incSecret := "ghp_" + strings.Repeat("Z9y8X7w6V", 4)
@@ -1397,7 +1430,7 @@ func TestPrepareSweepFoldedCheckBarProtectedFiles(t *testing.T) {
 		writeFile(t, filepath.Join(monoSub, ".maldrek/specialists/backend/SKILL.md"), makeSkill(fp.MaldrekVersion, baseGenAt, false))
 		runGitTest(t, monoTop, "add", ".")
 		runGitTest(t, monoTop, "commit", "-m", "init mono svc")
-		runGitTest(t, monoTop, "checkout", "-b", "feat/mono-folded")
+		testutil.SetBranchPureFS(t, monoTop, "feat/mono-folded")
 
 		writeFile(t, filepath.Join(monoSub, ".maldrek/specialists/backend/SKILL.md"), makeSkill(fp.MaldrekVersion, updatedGenAt, false))
 		monoPreFail, err := PrepareSweep(context.Background(), monoSub, SweepOptions{
@@ -5261,7 +5294,7 @@ func TestSweepPrepRequiredReviewPassesAndPendingReceipt(t *testing.T) {
 	}
 	runGitTest(t, repo, "add", "-A")
 	runGitTest(t, repo, "commit", "-m", "add base_calc on main")
-	runGitTest(t, repo, "checkout", "-b", "feat/receipt-passes")
+	testutil.SetBranchPureFS(t, repo, "feat/receipt-passes")
 
 	// Commit a cloned helper + auth touch so security-audit, refactoring, code-review, and triage are all required.
 	clonePy := `def filter_scores(items, low_bound, high_bound):
@@ -5282,7 +5315,7 @@ func TestSweepPrepRequiredReviewPassesAndPendingReceipt(t *testing.T) {
 	}
 	runGitTest(t, repo, "add", "-A")
 	runGitTest(t, repo, "commit", "-m", "add clone and auth helper")
-	round1SHA := runGitTest(t, repo, "rev-parse", "HEAD")
+	round1SHA := testutil.HeadOIDPureFS(t, repo)
 
 	// 1. Dirty working tree: computes NonExemptTreeHash & RequiredReviewPasses and renders dirty status,
 	//    but MUST NOT record a pending receipt while dirty.
@@ -5432,7 +5465,7 @@ func TestSweepPrepRequiredReviewPassesAndPendingReceipt(t *testing.T) {
 			t.Fatal(err)
 		}
 		runGitTest(t, cherryRepo, "checkout", "main")
-		runGitTest(t, cherryRepo, "checkout", "-b", "feat/cherry")
+		testutil.SetBranchPureFS(t, cherryRepo, "feat/cherry")
 
 		if err := os.MkdirAll(filepath.Join(cherryRepo, "src"), 0o755); err != nil {
 			t.Fatal(err)
@@ -5442,7 +5475,7 @@ func TestSweepPrepRequiredReviewPassesAndPendingReceipt(t *testing.T) {
 		}
 		runGitTest(t, cherryRepo, "add", "src/app.py")
 		runGitTest(t, cherryRepo, "commit", "-m", "feature edit")
-		featSHA := runGitTest(t, cherryRepo, "rev-parse", "HEAD")
+		featSHA := testutil.HeadOIDPureFS(t, cherryRepo)
 
 		// Advance main with a distinct commit whose tree matches feat/cherry
 		// (simulating a cherry-pick with different commit metadata so baseSHA != headSHA
@@ -5510,7 +5543,7 @@ func TestSweepPrepRequiredReviewPassesAndPendingReceipt(t *testing.T) {
 			t.Fatal(err)
 		}
 		runGitTest(t, unrelRepo, "checkout", "main")
-		runGitTest(t, unrelRepo, "checkout", "-b", "feat/exempt-only")
+		testutil.SetBranchPureFS(t, unrelRepo, "feat/exempt-only")
 
 		if err := os.MkdirAll(filepath.Join(unrelRepo, "docs"), 0o755); err != nil {
 			t.Fatal(err)
@@ -5678,7 +5711,7 @@ func TestSweepPrepRequiredReviewPassesAndPendingReceipt(t *testing.T) {
 			t.Fatal(err)
 		}
 		runGitTest(t, fRepo, "checkout", "main")
-		runGitTest(t, fRepo, "checkout", "-b", "feat/freeze-check")
+		testutil.SetBranchPureFS(t, fRepo, "feat/freeze-check")
 		if err := os.MkdirAll(filepath.Join(fRepo, "src"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -5687,7 +5720,7 @@ func TestSweepPrepRequiredReviewPassesAndPendingReceipt(t *testing.T) {
 		}
 		runGitTest(t, fRepo, "add", "src/service.py")
 		runGitTest(t, fRepo, "commit", "-m", "add service")
-		headSHA := runGitTest(t, fRepo, "rev-parse", "HEAD")
+		headSHA := testutil.HeadOIDPureFS(t, fRepo)
 
 		// Dirty tree + Freeze: true must fail closed without creating active_freeze.json.
 		dirtyPath := filepath.Join(fRepo, "uncommitted.txt")
@@ -5792,7 +5825,7 @@ func TestSweepPrepRequiredReviewPassesAndPendingReceipt(t *testing.T) {
 			t.Fatal(err)
 		}
 		runGitTest(t, fRepo, "checkout", "main")
-		runGitTest(t, fRepo, "checkout", "-b", "feat/freeze-failing-check")
+		testutil.SetBranchPureFS(t, fRepo, "feat/freeze-failing-check")
 		if err := os.MkdirAll(filepath.Join(fRepo, "docs"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -6084,7 +6117,7 @@ func TestPrepareSweepWave4AGates(t *testing.T) {
 		writeFile(t, filepath.Join(repo, "docs", "intent.md"), "# Intent\n\n## Goals\n- Keep latency bounded (Inferred — confirm)\n")
 		runGitTest(t, repo, "add", "-A")
 		runGitTest(t, repo, "commit", "-m", "initial drafted intent")
-		runGitTest(t, repo, "checkout", "-B", "feat/unconfirmed-intent")
+		testutil.SetBranchPureFS(t, repo, "feat/unconfirmed-intent")
 
 		writeFile(t, filepath.Join(repo, "src", "app.py"), "def greet() -> str:\n    return 'hi'\n")
 		runGitTest(t, repo, "add", "-A")
@@ -6121,7 +6154,7 @@ func TestPrepareSweepWave4AGates(t *testing.T) {
 		writeFile(t, filepath.Join(repo, "docs", "tests.md"), "# Tests\n\n### tests/test_app.py\n- `test_greet`: verifies baseline greeting (2025-01-01, spec v1)\n")
 		runGitTest(t, repo, "add", "-A")
 		runGitTest(t, repo, "commit", "-m", "add baseline test and docs")
-		runGitTest(t, repo, "checkout", "-B", "feat/real-cases")
+		testutil.SetBranchPureFS(t, repo, "feat/real-cases")
 
 		// Add a newly added bullet missing date and source -> must FAIL real_cases_only.
 		writeFile(t, filepath.Join(repo, "tests", "test_app.py"), "def test_greet():\n    assert True\n\ndef test_edge_case():\n    assert True\n")
@@ -6459,7 +6492,7 @@ func TestPrepareSweepWave4AGates(t *testing.T) {
 		runGitTest(t, repo, "commit", "-m", "prior release/next doc with percentage")
 
 		// Branch feature work off release/next touching only non-doc code.
-		runGitTest(t, repo, "checkout", "-b", "feat/on-release-next")
+		testutil.SetBranchPureFS(t, repo, "feat/on-release-next")
 		writeFile(t, filepath.Join(repo, "src", "app.py"), "def greet() -> str:\n    return 'release-next'\n")
 		runGitTest(t, repo, "add", "-A")
 		runGitTest(t, repo, "commit", "-m", "feature commit on release/next")
@@ -6601,7 +6634,7 @@ func TestPrepareSweepWave4AGates(t *testing.T) {
 		runGitTest(t, repo, "add", "-A")
 		runGitTest(t, repo, "commit", "-m", "record dropped finding on release/next")
 
-		runGitTest(t, repo, "checkout", "-b", "feat/delete-dropped")
+		testutil.SetBranchPureFS(t, repo, "feat/delete-dropped")
 		writeFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n")
 		runGitTest(t, repo, "add", "-A")
 		runGitTest(t, repo, "commit", "-m", "delete committed dropped finding from base")
@@ -6722,7 +6755,7 @@ func TestPrepareSweepWave4AGates(t *testing.T) {
 		writeFile(t, filepath.Join(repo, "pkg", "store.go"), "package store\n\nimport \"os\"\n\nfunc openSafe(dir string) (*os.Root, error) {\n\treturn os.OpenRoot(dir)\n}\n")
 		runGitTest(t, repo, "add", "-A")
 		runGitTest(t, repo, "commit", "-m", "add OpenRoot guard")
-		runGitTest(t, repo, "checkout", "-B", "feat/remove-guard")
+		testutil.SetBranchPureFS(t, repo, "feat/remove-guard")
 
 		writeFile(t, filepath.Join(repo, "pkg", "store.go"), "package store\n\nfunc openSafe(dir string) error {\n\treturn nil\n}\n")
 		runGitTest(t, repo, "add", "-A")
@@ -7032,7 +7065,7 @@ func TestPrepareSweepWave4AGates(t *testing.T) {
 		writeF(filepath.Join(trackedSub, "main.go"), mainGo)
 		runGitTest(t, mono, "add", ".")
 		runGitTest(t, mono, "commit", "-m", "initial monorepo service")
-		runGitTest(t, mono, "checkout", "-b", "feat/icase-monorepo")
+		testutil.SetBranchPureFS(t, mono, "feat/icase-monorepo")
 
 		// Commit a security-sensitive file with a synthetic secret under Services/Api/auth.go.
 		fakeToken := "ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
@@ -7260,7 +7293,7 @@ flagship = "opus"
 `)
 	runGitTest(t, repo, "add", "-A")
 	runGitTest(t, repo, "commit", "-m", "init")
-	runGitTest(t, repo, "checkout", "-b", "feat/release-cli")
+	testutil.SetBranchPureFS(t, repo, "feat/release-cli")
 
 	// Touch CLI + release surface so both verifier and release-manager trigger.
 	writeFile(t, filepath.Join(repo, "cmd", "demo", "main.go"), "package main\nfunc main() {}\n")
@@ -7397,6 +7430,7 @@ func TestRenderCoordinatorCitationDynamicBacktickFence(t *testing.T) {
 }
 
 func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	home := t.TempDir()
 	repo := t.TempDir()
@@ -7414,7 +7448,7 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 	runGitTest(t, repo, "add", "-A")
 	runGitTest(t, repo, "commit", "-m", "init")
 
-	runGitTest(t, repo, "checkout", "-b", "feat/round1-signals")
+	testutil.SetBranchPureFS(t, repo, "feat/round1-signals")
 	writeFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc Run() int { return 2 }\n")
 	if _, err := findings.RecordFinding(ctx, repo, findings.RecordOptions{
 		FindingID: "F-1",
@@ -7564,13 +7598,14 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 
 	// 5. Pre-commit bundle computes bounded SiblingSurface and renders Mandatory Sibling-Class Verification Gate.
 	t.Run("pre_commit_sibling_class_verification_gate", func(t *testing.T) {
+		t.Parallel()
 		preHome, preRepo := initProjectRepo(t, t.TempDir(), nil)
 		writeFile(t, filepath.Join(preRepo, "pkg", "a.go"), "package pkg\nfunc A() int { return 1 }\n")
 		writeFile(t, filepath.Join(preRepo, "pkg", "sibling.go"), "package pkg\nfunc Sib() int { return 2 }\n")
 		writeFile(t, filepath.Join(preRepo, "pkg", "asset.png"), "not-a-text-file")
 		runGitTest(t, preRepo, "add", "pkg")
 		runGitTest(t, preRepo, "commit", "-m", "add pkg files")
-		runGitTest(t, preRepo, "checkout", "-b", "feat/sibling-gate")
+		testutil.SetBranchPureFS(t, preRepo, "feat/sibling-gate")
 		writeFile(t, filepath.Join(preRepo, "pkg", "a.go"), "package pkg\nfunc A() int { return 42 }\n")
 
 		preRep, err := PrepareSweep(context.Background(), preRepo, SweepOptions{
@@ -7607,6 +7642,7 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 	})
 
 	t.Run("C1_pre_commit_spec_and_skill_contract_drift_alert", func(t *testing.T) {
+		t.Parallel()
 		cfg, err := config.DefaultConfigForProfile("strict")
 		if err != nil {
 			t.Fatalf("DefaultConfigForProfile: %v", err)
@@ -7695,8 +7731,9 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 	})
 
 	t.Run("B9_same_spot_conflict_and_kept_security_findings_helpers", func(t *testing.T) {
+		t.Parallel()
 		home, repo := initProjectRepo(t, t.TempDir(), nil)
-		runGitTest(t, repo, "checkout", "-b", "feat/b9-signals")
+		testutil.SetBranchPureFS(t, repo, "feat/b9-signals")
 		writeFile(t, filepath.Join(repo, "pkg", "worker.go"), "package pkg\nfunc Work() int { return 1 }\n")
 		runGitTest(t, repo, "add", "pkg/worker.go")
 		runGitTest(t, repo, "commit", "-m", "add worker")
@@ -7804,6 +7841,7 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 	})
 
 	t.Run("i7b_14_debugger_routing_team_and_global_chat", func(t *testing.T) {
+		t.Parallel()
 		hasDebugger := func(sr *skills.DiffSkillRouting) bool {
 			if sr == nil {
 				return false
@@ -7827,15 +7865,11 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 			writeFile(t, filepath.Join(r, "app.go"), "package app\nfunc One() int { return 1 }\n")
 			runGitTest(t, r, "add", "-A")
 			runGitTest(t, r, "commit", "-m", "init")
-			runGitTest(t, r, "checkout", "-b", "feat/i7b14")
+			testutil.SetBranchPureFS(t, r, "feat/i7b14")
 			writeFile(t, filepath.Join(r, "app.go"), "package app\nfunc One() int { return 2 }\n")
 			runGitTest(t, r, "add", "app.go")
 			runGitTest(t, r, "commit", "-m", "round1")
-			prevRes, perr := gitutil.RunGit(ctx, r, "rev-parse", "HEAD")
-			if perr != nil || prevRes.ExitCode != 0 {
-				t.Fatalf("rev-parse HEAD failed: %v %s", perr, prevRes.Stderr)
-			}
-			prev := strings.TrimSpace(prevRes.Stdout)
+			prev := testutil.HeadOIDPureFS(t, r)
 			writeFile(t, filepath.Join(r, "app.go"), "package app\nfunc One() int { return 3 }\n")
 			runGitTest(t, r, "add", "app.go")
 			runGitTest(t, r, "commit", "-m", "round2")
@@ -7907,6 +7941,7 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 	})
 
 	t.Run("C3_user_config_warnings_surfaced_near_tier_map", func(t *testing.T) {
+		t.Parallel()
 		warnings := []string{
 			"user_config_masked: XDG_CONFIG_HOME points to temp dir /tmp/.config with no stewardkit/config.toml",
 			"user_config_inaccessible: permission denied reading ~/.config/stewardkit/config.toml",
@@ -7950,6 +7985,7 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 		}
 
 		t.Run("baseline_and_simplify_scope_render_warnings", func(t *testing.T) {
+			t.Parallel()
 			wantWarnings := []string{
 				"> **Warning (User Config):** user_config_masked:",
 				"> **Warning (User Config):** user_config_inaccessible:",
@@ -8017,78 +8053,10 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 			}
 		})
 
-		t.Run("PrepareBaselineSweep_and_prepareSimplifyScopeSweep_user_config_masked", func(t *testing.T) {
-			if runtime.GOOS == "windows" {
-				t.Skip("XDG_CONFIG_HOME masking check is POSIX-only")
-			}
-			home, repo := initProjectRepo(t, t.TempDir(), nil)
-			writeFile(t, filepath.Join(repo, "pkg", "worker.go"), "package pkg\nfunc Work() int { return 1 }\n")
-			runGitTest(t, repo, "add", "pkg/worker.go")
-			runGitTest(t, repo, "commit", "-m", "add worker")
-
-			maskedXDG := filepath.Join(t.TempDir(), "masked-xdg")
-			if err := os.MkdirAll(maskedXDG, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			t.Setenv("HOME", home)
-			t.Setenv("XDG_CONFIG_HOME", maskedXDG)
-
-			noSkills := false
-			baseRep, err := PrepareBaselineSweep(context.Background(), repo, BaselineOptions{
-				SkipChecks:  true,
-				DiskUsageFn: ampleDisk,
-			})
-			if err != nil {
-				t.Fatalf("PrepareBaselineSweep(with skills): %v", err)
-			}
-			if !strings.Contains(baseRep.BundleMarkdown, "> **Warning (User Config):** user_config_masked:") {
-				t.Errorf("PrepareBaselineSweep(with skills) missing user_config_masked warning:\n%s", baseRep.BundleMarkdown)
-			}
-
-			baseNoSkillsRep, err := PrepareBaselineSweep(context.Background(), repo, BaselineOptions{
-				SkipChecks:    true,
-				IncludeSkills: &noSkills,
-				DiskUsageFn:   ampleDisk,
-			})
-			if err != nil {
-				t.Fatalf("PrepareBaselineSweep(--no-skills): %v", err)
-			}
-			if !strings.Contains(baseNoSkillsRep.BundleMarkdown, "## User Config Warnings") ||
-				!strings.Contains(baseNoSkillsRep.BundleMarkdown, "> **Warning (User Config):** user_config_masked:") {
-				t.Errorf("PrepareBaselineSweep(--no-skills) missing user_config_masked warning:\n%s", baseNoSkillsRep.BundleMarkdown)
-			}
-
-			simpRep, err := prepareSimplifyScopeSweep(context.Background(), repo, SweepOptions{
-				SkipChecks:  true,
-				Simplify:    true,
-				ScopePaths:  []string{"pkg/worker.go"},
-				DiskUsageFn: ampleDisk,
-			})
-			if err != nil {
-				t.Fatalf("prepareSimplifyScopeSweep(with skills): %v", err)
-			}
-			if !strings.Contains(simpRep.BundleMarkdown, "> **Warning (User Config):** user_config_masked:") {
-				t.Errorf("prepareSimplifyScopeSweep(with skills) missing user_config_masked warning:\n%s", simpRep.BundleMarkdown)
-			}
-
-			simpNoSkillsRep, err := prepareSimplifyScopeSweep(context.Background(), repo, SweepOptions{
-				SkipChecks:    true,
-				Simplify:      true,
-				ScopePaths:    []string{"pkg/worker.go"},
-				IncludeSkills: &noSkills,
-				DiskUsageFn:   ampleDisk,
-			})
-			if err != nil {
-				t.Fatalf("prepareSimplifyScopeSweep(--no-skills): %v", err)
-			}
-			if !strings.Contains(simpNoSkillsRep.BundleMarkdown, "## User Config Warnings") ||
-				!strings.Contains(simpNoSkillsRep.BundleMarkdown, "> **Warning (User Config):** user_config_masked:") {
-				t.Errorf("prepareSimplifyScopeSweep(--no-skills) missing user_config_masked warning:\n%s", simpNoSkillsRep.BundleMarkdown)
-			}
-		})
 	})
 
 	t.Run("I7E_2_CoordinatorModelRoutingOffSuppressesSelfRecommendation", func(t *testing.T) {
+		t.Parallel()
 		// 1. Unit: renderCoordinatorRecommendationLines returns nil when CoordinatorModelRouting == "off" even with non-nil recommendation.
 		unitSR := &skills.DiffSkillRouting{
 			CoordinatorModelRouting: "off",
@@ -8114,7 +8082,7 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 		writeFile(t, filepath.Join(offRepo, "app.go"), "package app\nfunc One() int { return 1 }\n")
 		runGitTest(t, offRepo, "add", "-A")
 		runGitTest(t, offRepo, "commit", "-m", "init")
-		runGitTest(t, offRepo, "checkout", "-b", "feat/i7e2-off")
+		testutil.SetBranchPureFS(t, offRepo, "feat/i7e2-off")
 		writeFile(t, filepath.Join(offRepo, "app.go"), "package app\nfunc One() int { return 2 }\n")
 		runGitTest(t, offRepo, "add", "app.go")
 		runGitTest(t, offRepo, "commit", "-m", "feat: two")
@@ -8155,6 +8123,76 @@ func TestSweepPrepRound1OpenFindingsFreezeInlineTierMapAndSingleBaselineHeader(t
 			t.Errorf("bundle should preserve Recommended Specialist Bindings including coordinator row when off")
 		}
 	})
+}
+
+func TestSweepPrepUserConfigMaskedEnv(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("XDG_CONFIG_HOME masking check is POSIX-only")
+	}
+	home, repo := initProjectRepo(t, t.TempDir(), nil)
+	writeFile(t, filepath.Join(repo, "pkg", "worker.go"), "package pkg\nfunc Work() int { return 1 }\n")
+	runGitTest(t, repo, "add", "pkg/worker.go")
+	runGitTest(t, repo, "commit", "-m", "add worker")
+
+	maskedXDG := filepath.Join(t.TempDir(), "masked-xdg")
+	if err := os.MkdirAll(maskedXDG, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", maskedXDG)
+
+	noSkills := false
+	baseRep, err := PrepareBaselineSweep(context.Background(), repo, BaselineOptions{
+		SkipChecks:  true,
+		DiskUsageFn: ampleDisk,
+	})
+	if err != nil {
+		t.Fatalf("PrepareBaselineSweep(with skills): %v", err)
+	}
+	if !strings.Contains(baseRep.BundleMarkdown, "> **Warning (User Config):** user_config_masked:") {
+		t.Errorf("PrepareBaselineSweep(with skills) missing user_config_masked warning:\n%s", baseRep.BundleMarkdown)
+	}
+
+	baseNoSkillsRep, err := PrepareBaselineSweep(context.Background(), repo, BaselineOptions{
+		SkipChecks:    true,
+		IncludeSkills: &noSkills,
+		DiskUsageFn:   ampleDisk,
+	})
+	if err != nil {
+		t.Fatalf("PrepareBaselineSweep(--no-skills): %v", err)
+	}
+	if !strings.Contains(baseNoSkillsRep.BundleMarkdown, "## User Config Warnings") ||
+		!strings.Contains(baseNoSkillsRep.BundleMarkdown, "> **Warning (User Config):** user_config_masked:") {
+		t.Errorf("PrepareBaselineSweep(--no-skills) missing user_config_masked warning:\n%s", baseNoSkillsRep.BundleMarkdown)
+	}
+
+	simpRep, err := prepareSimplifyScopeSweep(context.Background(), repo, SweepOptions{
+		SkipChecks:  true,
+		Simplify:    true,
+		ScopePaths:  []string{"pkg/worker.go"},
+		DiskUsageFn: ampleDisk,
+	})
+	if err != nil {
+		t.Fatalf("prepareSimplifyScopeSweep(with skills): %v", err)
+	}
+	if !strings.Contains(simpRep.BundleMarkdown, "> **Warning (User Config):** user_config_masked:") {
+		t.Errorf("prepareSimplifyScopeSweep(with skills) missing user_config_masked warning:\n%s", simpRep.BundleMarkdown)
+	}
+
+	simpNoSkillsRep, err := prepareSimplifyScopeSweep(context.Background(), repo, SweepOptions{
+		SkipChecks:    true,
+		Simplify:      true,
+		ScopePaths:    []string{"pkg/worker.go"},
+		IncludeSkills: &noSkills,
+		DiskUsageFn:   ampleDisk,
+	})
+	if err != nil {
+		t.Fatalf("prepareSimplifyScopeSweep(--no-skills): %v", err)
+	}
+	if !strings.Contains(simpNoSkillsRep.BundleMarkdown, "## User Config Warnings") ||
+		!strings.Contains(simpNoSkillsRep.BundleMarkdown, "> **Warning (User Config):** user_config_masked:") {
+		t.Errorf("prepareSimplifyScopeSweep(--no-skills) missing user_config_masked warning:\n%s", simpNoSkillsRep.BundleMarkdown)
+	}
 }
 
 func TestRenderCoordinatorModelRoutingActionMatrix(t *testing.T) {
@@ -8587,7 +8625,7 @@ func TestSweepPrepArchitectSpecAttachment(t *testing.T) {
 
 	t.Run("diff_and_precommit_auto_attach_and_json_payload", func(t *testing.T) {
 		home, repo := initProjectRepo(t, t.TempDir(), nil)
-		runGitTest(t, repo, "checkout", "-b", "feat/arch-spec-attach")
+		testutil.SetBranchPureFS(t, repo, "feat/arch-spec-attach")
 		writeFile(t, filepath.Join(repo, "pkg", "feature.go"), "package pkg\nfunc Compute() int { return 1 }\n")
 		runGitTest(t, repo, "add", "pkg/feature.go")
 		runGitTest(t, repo, "commit", "-m", "add feature")
@@ -8714,7 +8752,7 @@ func TestSweepPrepArchitectSpecAttachment(t *testing.T) {
 
 	t.Run("arch_spec_flag_override_truncation_redaction_and_errors", func(t *testing.T) {
 		home, repo := initProjectRepo(t, t.TempDir(), nil)
-		runGitTest(t, repo, "checkout", "-b", "feat/arch-spec-flag")
+		testutil.SetBranchPureFS(t, repo, "feat/arch-spec-flag")
 		writeFile(t, filepath.Join(repo, "pkg", "a.go"), "package pkg\nfunc A() int { return 1 }\n")
 		runGitTest(t, repo, "add", "pkg/a.go")
 		runGitTest(t, repo, "commit", "-m", "add a")
@@ -8781,7 +8819,7 @@ func TestSweepPrepArchitectSpecAttachment(t *testing.T) {
 
 	t.Run("skipped_on_zero_change_exit_and_baseline", func(t *testing.T) {
 		home, repo := initProjectRepo(t, t.TempDir(), nil)
-		runGitTest(t, repo, "checkout", "-b", "feat/zero-change-spec")
+		testutil.SetBranchPureFS(t, repo, "feat/zero-change-spec")
 
 		cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home})
 		if err != nil {
@@ -8852,7 +8890,7 @@ func TestSweepPrepArchitectSpecAttachment(t *testing.T) {
 
 	t.Run("corrupt_and_symlink_branch_spec_store_fails_closed", func(t *testing.T) {
 		home, repo := initProjectRepo(t, t.TempDir(), nil)
-		runGitTest(t, repo, "checkout", "-b", "feat/corrupt-spec-store")
+		testutil.SetBranchPureFS(t, repo, "feat/corrupt-spec-store")
 		writeFile(t, filepath.Join(repo, "pkg", "x.go"), "package pkg\nfunc X() int { return 1 }\n")
 		runGitTest(t, repo, "add", "pkg/x.go")
 		runGitTest(t, repo, "commit", "-m", "add x")
@@ -8904,7 +8942,7 @@ func TestSweepPrepArchitectSpecAttachment(t *testing.T) {
 
 	t.Run("freeze_not_leaked_on_arch_spec_error", func(t *testing.T) {
 		home, repo := initProjectRepo(t, t.TempDir(), nil)
-		runGitTest(t, repo, "checkout", "-b", "feat/freeze-no-leak")
+		testutil.SetBranchPureFS(t, repo, "feat/freeze-no-leak")
 		writeFile(t, filepath.Join(repo, "pkg", "z.go"), "package pkg\nfunc Z() int { return 1 }\n")
 		runGitTest(t, repo, "add", "pkg/z.go")
 		runGitTest(t, repo, "commit", "-m", "add z")
@@ -9183,7 +9221,7 @@ func TestZeroChangeFreezeSkipped(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	home, repo := initProjectRepo(t, t.TempDir(), nil)
-	runGitTest(t, repo, "checkout", "-b", "feat/zero-change-no-freeze")
+	testutil.SetBranchPureFS(t, repo, "feat/zero-change-no-freeze")
 	// Only an exempt doc edit -> ZeroChangeExit == true.
 	writeFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n\nNo code change.\n")
 	runGitTest(t, repo, "add", "docs/findings.md")
@@ -9324,9 +9362,9 @@ func TestUntouchedBranchPackagesAndBranchSiblingSurface(t *testing.T) {
 	writeFile(t, filepath.Join(repo, "pkg2", "b_sib.go"), "package pkg2\n")
 	runGitTest(t, repo, "add", ".")
 	runGitTest(t, repo, "commit", "-m", "base pkgs")
-	mb := strings.TrimSpace(runGitTest(t, repo, "rev-parse", "HEAD"))
+	mb := testutil.HeadOIDPureFS(t, repo)
 
-	runGitTest(t, repo, "checkout", "-b", "feat/branch-sibs")
+	testutil.SetBranchPureFS(t, repo, "feat/branch-sibs")
 	writeFile(t, filepath.Join(repo, "pkg2", "b.go"), "package pkg2\nfunc B() {}\n")
 	runGitTest(t, repo, "add", "pkg2/b.go")
 	runGitTest(t, repo, "commit", "-m", "modify pkg2")
@@ -9427,7 +9465,7 @@ func TestMultiLanePartitionLiveDiffSplittingSubpathSpacesAndTableEscape(t *testi
 	writeFile(t, filepath.Join(repo, "internal", "two", "b.go"), "package two\n")
 	runGitTest(t, repo, "add", ".")
 	runGitTest(t, repo, "commit", "-m", "seed")
-	runGitTest(t, repo, "checkout", "-b", "feat/live-multilane")
+	testutil.SetBranchPureFS(t, repo, "feat/live-multilane")
 	writeFile(t, filepath.Join(repo, "internal", "one", "a.go"), "package one\nvar A = \""+strings.Repeat("a", 1200)+"\"\n")
 	writeFile(t, filepath.Join(repo, "internal", "two", "b.go"), "package two\nvar B = \""+strings.Repeat("b", 1200)+"\"\n")
 	runGitTest(t, repo, "add", ".")
@@ -9462,8 +9500,8 @@ func TestMultiLanePartitionLiveDiffSplittingSubpathSpacesAndTableEscape(t *testi
 	writeFile(t, filepath.Join(mRoot, "other", "x.go"), "package other\n")
 	runGitTest(t, mRoot, "add", ".")
 	runGitTest(t, mRoot, "commit", "-m", "mono base")
-	mb := strings.TrimSpace(runGitTest(t, mRoot, "rev-parse", "HEAD"))
-	runGitTest(t, mRoot, "checkout", "-b", "feat/mono-sibs")
+	mb := testutil.HeadOIDPureFS(t, mRoot)
+	testutil.SetBranchPureFS(t, mRoot, "feat/mono-sibs")
 	writeFile(t, filepath.Join(mRoot, "sub", "pkg2", "b.go"), "package pkg2\nfunc B() {}\n")
 	writeFile(t, filepath.Join(mRoot, "sub", "secret", "s.go"), "package secret\nfunc S() {}\n")
 	writeFile(t, filepath.Join(mRoot, "other", "x.go"), "package other\nfunc X() {}\n")
@@ -9567,7 +9605,7 @@ func TestPreCommitSpecBoundaryDriftJSONUntruncatedAndRedacted(t *testing.T) {
 	writeFile(t, filepath.Join(repo, "internal", "allowed", "a.go"), "package allowed\nfunc Base() {}\n")
 	runGitTest(t, repo, "add", ".")
 	runGitTest(t, repo, "commit", "-m", "base")
-	runGitTest(t, repo, "checkout", "-b", "feat/boundary-json")
+	testutil.SetBranchPureFS(t, repo, "feat/boundary-json")
 
 	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home})
 	if err != nil {
@@ -10045,7 +10083,7 @@ func TestBatchedAutoSymbolInteractionRefsParityAndFallback(t *testing.T) {
 
 	runGitTest(t, dir, "add", ".")
 	runGitTest(t, dir, "commit", "-m", "init")
-	headSHA := strings.TrimSpace(runGitTest(t, dir, "rev-parse", "HEAD"))
+	headSHA := testutil.HeadOIDPureFS(t, dir)
 
 	diffText := strings.Join([]string{
 		"diff --git a/pkg/a.go b/pkg/a.go",
@@ -10109,7 +10147,7 @@ func TestBatchedAutoSymbolInteractionRefsParityAndFallback(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "pkg", "long.go"), "func f() { // "+longPrefix+" symBeta() }\n")
 	runGitTest(t, dir, "add", "pkg/long.go")
 	runGitTest(t, dir, "commit", "-m", "add long line")
-	headSHA2 := strings.TrimSpace(runGitTest(t, dir, "rev-parse", "HEAD"))
+	headSHA2 := testutil.HeadOIDPureFS(t, dir)
 
 	refsFallback, err := collectInteractionRefsWithFilter(
 		context.Background(),
@@ -10154,7 +10192,7 @@ func TestBatchedAutoSymbolInteractionRefsParityAndFallback(t *testing.T) {
 		writeFile(t, filepath.Join(satDir, "z_long.go"), "func z() { // "+strings.Repeat("y", maxGrepRawLineBytes+256)+" symBeta() }\n")
 		runGitTest(t, satDir, "add", ".")
 		runGitTest(t, satDir, "commit", "-m", "init sat")
-		satHead := strings.TrimSpace(runGitTest(t, satDir, "rev-parse", "HEAD"))
+		satHead := testutil.HeadOIDPureFS(t, satDir)
 
 		gitExe, err := gitutil.ResolveGitExecutable()
 		if err != nil {
@@ -10185,7 +10223,7 @@ func TestBatchedAutoSymbolInteractionRefsParityAndFallback(t *testing.T) {
 		writeFile(t, filepath.Join(longDir, "split.go"), "func f() { symAlpha(); // "+pad+" symBeta() }\n")
 		runGitTest(t, longDir, "add", ".")
 		runGitTest(t, longDir, "commit", "-m", "init split")
-		splitHead := strings.TrimSpace(runGitTest(t, longDir, "rev-parse", "HEAD"))
+		splitHead := testutil.HeadOIDPureFS(t, longDir)
 
 		gitExe, err := gitutil.ResolveGitExecutable()
 		if err != nil {
@@ -10260,7 +10298,7 @@ func TestSweepPrepFoldedBatchUnfilteredDiffAndSiblingShare(t *testing.T) {
 	runGitTest(t, repo, "add", ".")
 	runGitTest(t, repo, "commit", "-m", "add pkgs")
 	runGitTest(t, repo, "branch", "-f", "main", "HEAD")
-	runGitTest(t, repo, "checkout", "-B", "feat/batch-share")
+	testutil.SetBranchPureFS(t, repo, "feat/batch-share")
 	writeFile(t, filepath.Join(repo, "pkg1", "a.go"), "package pkg1\n// branch edit\n")
 	runGitTest(t, repo, "add", "pkg1/a.go")
 	runGitTest(t, repo, "commit", "-m", "branch edit pkg1")
@@ -10386,7 +10424,7 @@ func TestSweepPrepFoldedBatchUnfilteredDiffAndSiblingShare(t *testing.T) {
 		writeFile(t, filepath.Join(subDir, "app.go"), "package web\n")
 		runGitTest(t, monoRoot, "add", ".")
 		runGitTest(t, monoRoot, "commit", "-m", "init monorepo")
-		runGitTest(t, monoRoot, "checkout", "-B", "feat/mono-sub")
+		testutil.SetBranchPureFS(t, monoRoot, "feat/mono-sub")
 		writeFile(t, filepath.Join(subDir, "app.go"), "package web\n// edit\n")
 		runGitTest(t, monoRoot, "add", "apps/web/app.go")
 		runGitTest(t, monoRoot, "commit", "-m", "sub edit")

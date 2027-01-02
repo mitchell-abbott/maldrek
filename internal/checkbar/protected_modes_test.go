@@ -9,6 +9,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/checks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func TestCheckBarProtectedFilesAndBlockedNewGlobsModes(t *testing.T) {
@@ -23,7 +24,7 @@ func TestCheckBarProtectedFilesAndBlockedNewGlobsModes(t *testing.T) {
 	writeFileTest(t, repo, "docs/tests.md", "# Tests\n")
 	runGitTest(t, repo, "add", ".")
 	runGitTest(t, repo, "commit", "-m", "initial")
-	runGitTest(t, repo, "checkout", "-b", "feat/protected-modes")
+	testutil.SetBranchPureFS(t, repo, "feat/protected-modes")
 
 	// Modify protected file and add a blocked new glob file.
 	writeFileTest(t, repo, "docs/intent.md", "v2\n")

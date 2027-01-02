@@ -91,6 +91,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestInstallGlobalNoHooksStillDeduplicatesAntigravityHooks`: Verifies `install-global --no-hooks` still deduplicates conflicting managed hook groups from user-level Antigravity hooks configuration and reports the deduplication action.
 - `TestInitGitHooksUpgradesLegacyShims`: Verifies `init` upgrades legacy `stewardkit` Git hook shims to `maldrek` managed hook markers and removes the legacy marker.
 - `TestSyncCLICoexistingCustomHookPreservedAndSharedConfigIsolation`: Verifies CLI `sync` preserves coexisting custom legacy Copilot and Kiro hook JSON files untouched and forwards shared-only config into repo specialist metadata syncing so local overrides cannot relax `model_floor_enforcement`.
+- `TestCLIHelperMain`: Dispatches in-process helper subprocess execution when the CLI helper environment variable is set for tests that invoke the compiled test binary.
 
 ### internal/cli/config_matrix_contract_test.go
 
@@ -144,6 +145,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestSkillsMatchCoordinatorAckPauseOverridesProfileCLI`: Verifies `maldrek skills match` derives coordinator pause-and-verify CLI guidance from effective `specialists.coordinator_ack_pause` rather than hardcoded profile names.
 - `TestSkillsMatchDisplayUsesEffectiveDomainFloor`: Verifies specialist matching display output across diff and preset commands renders effective minimum model and effort floors honoring user per-domain tier-map overrides and floor enforcement settings.
 - `TestSkillsBlueprintsUsesEffectiveDomainFloor`: Verifies blueprint listing output displays effective minimum model and effort floors honoring user per-domain tier-map overrides and harness filtering.
+- `TestSkillsMatchUserConfigMaskedEnvCLI`: Verifies `maldrek skills match` masks user configuration properly when executed with an isolated environment and explicit config flags.
 
 ### internal/cli/orchestration_mode_contract_test.go
 
@@ -244,6 +246,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestSweepSyncOffMultiHarnessSpecAndS8BHelpCLI`: Verifies `sweep-stamp` and `sweep-verify` succeed without mutating or failing on stale mismatched-base workflow state when `workflow.state_machine` is off, `MALDREK_HARNESS` scopes `spec save` and `spec validate` model-floor enforcement (including overriding stale `spawn_log.json` entries from another harness) without cross-harness override leakage, and `workflow task remove --help` documents unconfirmed clean removal semantics.
 - `TestWorkflowBlueprintsAndHooksCLIRegressions`: Verifies CLI workflow and receipt regressions including configuration-driven gating, error propagation, and clean help and JSON output contracts.
 - `TestFormatWorkflowMutationRowsCleanupStates`: Verifies `formatWorkflowMutationRows` renders accurate `INFO`/`WARN` `cleanup` rows across ran (with and without a skipped reason), skipped (`active_freeze` or empty reason), and failed-with-warnings cleanup summaries.
+- `TestMultiHarnessSpecFloorIsolationEnvCLI`: Verifies `MALDREK_HARNESS` scopes specification save and validation model-floor enforcement across harnesses without cross-harness override leakage.
 
 ### internal/config/auto_migrate_test.go
 
@@ -462,6 +465,9 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestResolveGitExecutableCacheAndPathInvalidation`: Verifies `ResolveGitExecutable` caches lookups across repeated calls, invalidates on `PATH` and `PATHEXT` changes, avoids caching missing-executable errors, bounds cache growth, and remains race-free under concurrent access.
 - `TestRepoRootAndInferDefaultBranchPureFSFastPaths`: Verifies `RepoRoot` and `InferDefaultBranch` resolve standard repos, nested subdirectories, linked worktrees, bare repos, non-git directories, and valid dangling `origin/HEAD` symrefs without spawning git subprocesses, fail closed on cancelled contexts, and fall back to git for `.git` directories, invalid dot-prefixed `origin/HEAD` refs, and `GIT_DIR` or `GIT_WORK_TREE` overrides.
 - `TestListLinkedWorktreesPureFS`: Verifies `ListLinkedWorktreesPureFS` returns empty results for non-git directories and repos without worktrees, parses active relative-`gitdir`, missing locked detached-`HEAD`, and malformed worktree admin entries, and skips non-directory files and symlinked entries.
+- `TestIsGitIgnorecasePureFSAndFallbacks`: Verifies `IsGitIgnorecase` resolves repository ignorecase configuration via pure filesystem reads and falls back to git safely when needed.
+- `TestResolveCurrentBranchPureFSAndCurrentBranchFastPath`: Verifies `ResolveCurrentBranchPureFS` and `CurrentBranch` resolve active branch names from repository metadata without spawning git subprocesses and handle detached and fallback cases cleanly.
+- `TestBatchResolveRefsSuccessFallbackAndErrors`: Verifies `BatchResolveRefs` resolves multiple git refs in a batched invocation, handles fallback paths cleanly, and reports resolution failures accurately.
 
 ### internal/gitutil/worktree_test.go
 
@@ -1056,6 +1062,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestArchitectSpecContentTwoPassRedactionAndMultilineSanitization`: Verifies `ArchitectSpecSummary.RedactedCopy`, `renderArchitectSpecSection`, and `resolveArchitectSpecForSweep` (for both `--arch-spec` and branch-store specs) apply two-pass secret redaction and multiline terminal sanitization consistently.
 - `TestSweepPrepErrorRenderInlineCodeAndWriteBundleSafelyRedaction`: Verifies `SweepPrepError.Error` (including nil receivers), `writeBundleSafely` error messages, `renderInlineCode`, and `renderSimplifyScopeBundle` redact embedded secrets and escape terminal control characters.
 - `TestPrepareSweepBranchProtectedApprovalAndStandardZeroHalt`: Verifies `PrepareSweep` and `--pre-commit` fail unapproved protected-file edits under `enforce` and pass cleanly when non-burning branch-scoped approval exists, and confirms default `standard` profile sweeps warn rather than halt on non-convergence findings.
+- `TestSweepPrepUserConfigMaskedEnv`: Verifies sweep preparation respects user configuration masking when run with an isolated environment.
 
 ### internal/sweepreceipt/allow_once_test.go
 
@@ -1098,6 +1105,8 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestObservedSpawnHarnessIsolationAndFallbackWindow`: Verifies observed spawn lookup isolates entries per harness and applies the fallback eligibility window safely without cross-harness leakage.
 - `TestRequiresModelFlagsSingleAgent`: Verifies `requiresModelFlags` skips explicit model requirements cleanly under `single-agent` orchestration.
 - `TestComputeLiveGitHashBatchedAndPreResolvedTreeHash`: Verifies batched `computeLiveGitHashWithMeta` metadata parity, pure pre-resolved `computePreResolvedGitHash` reuse without spawning git, and fail-closed `ReceiptError` rejection of malformed tree hashes or mismatched `ZeroChangeExit` values.
+- `TestSweepReceiptTripleDotLocalizedStderrFallbackEnv`: Verifies sweep receipt diff resolution falls back cleanly when git emits localized stderr output under non-English locale environment settings.
+- `TestSweepReceiptSymlinkOversizeAndHomeIsolationEnv`: Verifies sweep receipt state handling rejects symlinked or oversized state files and isolates reads under configured home directory environment overrides.
 
 ### internal/sweepreceipt/spec_test.go
 
@@ -1259,6 +1268,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestWriteMinimalGitDirPureFS`: Verifies `WriteMinimalGitDirPureFS` creates minimal `.git/HEAD`, `refs/heads`, and `objects` layout for pure-FS detection tests without spawning git.
 - `TestRunGitWithEnvAndStdin`: Verifies `RunGitWithEnv` applies caller environment overrides and `RunGitWithStdin` pipes stdin to `git hash-object` with output matching `ComputeGitBlobOIDSHA1`.
 - `TestComputeGitBlobOIDSHA1`: Verifies `ComputeGitBlobOIDSHA1` computes canonical lowercase hex SHA-1 git blob object IDs for empty and text payloads.
+- `TestHeadOIDPureFS`: Verifies `HeadOIDPureFS` resolves the current commit object ID directly from git metadata files for branch refs, packed refs, and detached HEAD without spawning git.
 
 ### internal/timeutil/timeutil_test.go
 

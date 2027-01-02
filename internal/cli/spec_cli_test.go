@@ -13,6 +13,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func seedArchitectSpawn(t *testing.T, repo, mode, home string) {
@@ -95,7 +96,7 @@ func setupSpecGitRepo(t *testing.T, dir, branch string, initProject bool) {
 	runGitFixture(t, dir, "add", "-A")
 	runGitFixture(t, dir, "commit", "-m", "initial")
 	if branch != "" && branch != "main" {
-		runGitFixture(t, dir, "checkout", "-b", branch)
+		testutil.SetBranchPureFS(t, dir, branch)
 		writeFixtureFile(t, dir, "src/app.go", "package main\nfunc main() { println(\"ok\") }\n")
 		runGitFixture(t, dir, "add", "-A")
 		runGitFixture(t, dir, "commit", "-m", "feature change")
@@ -324,7 +325,7 @@ func TestSpecCLIEdgeCasesAndExitCodes(t *testing.T) {
 		t.Parallel()
 		repo := filepath.Join(tmp, "detached_repo")
 		setupSpecGitRepo(t, repo, "feat/det", true)
-		headSHA := strings.TrimSpace(runGitOutput(t, repo, "rev-parse", "HEAD"))
+		headSHA := testutil.HeadOIDPureFS(t, repo)
 		runGitFixture(t, repo, "checkout", "--detach", headSHA)
 
 		// Without --branch -> fails closed with actionable error

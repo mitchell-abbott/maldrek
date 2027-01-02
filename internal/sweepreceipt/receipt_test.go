@@ -84,9 +84,11 @@ func initTestRepo(t *testing.T, profile, orchMode string) (repo, home string, cf
 }
 
 func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("exempt_only_branch_is_zero_change_exit", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "strict", "subagents")
 
 		writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n\n- Round 1\n")
@@ -119,6 +121,7 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 	})
 
 	t.Run("exempt_commit_preserves_hash_and_receipt_while_code_edit_invalidates", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "standard", "auto")
 
 		// Commit 1: non-exempt code change.
@@ -126,7 +129,7 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 		runGit(t, repo, "add", ".")
 		runGit(t, repo, "commit", "-m", "code change v2")
 
-		head1 := runGit(t, repo, "rev-parse", "HEAD")
+		head1 := testutil.HeadOIDPureFS(t, repo)
 		hash1, zero1, err := ComputeNonExemptTreeHash(ctx, repo, "main", head1, cfg)
 		if err != nil {
 			t.Fatalf("ComputeNonExemptTreeHash #1: %v", err)
@@ -168,7 +171,7 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 		runGit(t, repo, "add", ".")
 		runGit(t, repo, "commit", "-m", "record findings and nits")
 
-		head2 := runGit(t, repo, "rev-parse", "HEAD")
+		head2 := testutil.HeadOIDPureFS(t, repo)
 		if head2 == head1 {
 			t.Fatal("expected HEAD to advance after exempt commit")
 		}
@@ -198,7 +201,7 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 		runGit(t, repo, "add", ".")
 		runGit(t, repo, "commit", "-m", "1-line code edit")
 
-		head3 := runGit(t, repo, "rev-parse", "HEAD")
+		head3 := testutil.HeadOIDPureFS(t, repo)
 		hash3, zero3, err := ComputeNonExemptTreeHash(ctx, repo, "main", head3, cfg)
 		if err != nil {
 			t.Fatalf("ComputeNonExemptTreeHash #3: %v", err)
@@ -225,6 +228,7 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 	})
 
 	t.Run("posix_literal_backslash_not_falsely_exempted", func(t *testing.T) {
+		t.Parallel()
 		if runtime.GOOS == "windows" {
 			t.Skip("POSIX literal backslash filenames are invalid on Windows")
 		}
@@ -243,12 +247,13 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 	})
 
 	t.Run("chmod_mode_change_invalidates_hash_and_receipt", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "standard", "auto")
 		writeTestFile(t, filepath.Join(repo, "scripts", "run.sh"), "#!/bin/sh\necho hi\n")
 		runGit(t, repo, "add", ".")
 		runGit(t, repo, "commit", "-m", "add script")
 
-		head1 := runGit(t, repo, "rev-parse", "HEAD")
+		head1 := testutil.HeadOIDPureFS(t, repo)
 		hash1, zero1, err := ComputeNonExemptTreeHash(ctx, repo, "main", head1, cfg)
 		if err != nil || zero1 {
 			t.Fatalf("ComputeNonExemptTreeHash before chmod: hash=%q zero=%v err=%v", hash1, zero1, err)
@@ -276,7 +281,7 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 		runGit(t, repo, "update-index", "--chmod=+x", "scripts/run.sh")
 		runGit(t, repo, "commit", "-m", "make script executable")
 
-		head2 := runGit(t, repo, "rev-parse", "HEAD")
+		head2 := testutil.HeadOIDPureFS(t, repo)
 		hash2, zero2, err := ComputeNonExemptTreeHash(ctx, repo, "main", head2, cfg)
 		if err != nil || zero2 {
 			t.Fatalf("ComputeNonExemptTreeHash after chmod: hash=%q zero=%v err=%v", hash2, zero2, err)
@@ -294,6 +299,7 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 	})
 
 	t.Run("nits_dir_not_exempt_when_omitted_from_exempt_review_files", func(t *testing.T) {
+		t.Parallel()
 		repo, _, cfg := initTestRepo(t, "standard", "auto")
 		cfg.Bar.ExemptReviewFiles = []string{"docs/findings.md"}
 		cfg.Docs.NitsDir = "docs/nits"
@@ -312,6 +318,7 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 	})
 
 	t.Run("parseDiffRawZ_and_canonical_hash_format", func(t *testing.T) {
+		t.Parallel()
 		sha1Zero := strings.Repeat("0", 40)
 		sha1A := "1111111111111111111111111111111111111111"
 		sha1B := "2222222222222222222222222222222222222222"
@@ -366,6 +373,7 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 	})
 
 	t.Run("monorepo_ignorecase_subpath_scopes_diff_and_exempts", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		mono := filepath.Join(tmp, "mono")
 		svcDir := filepath.Join(mono, "Packages", "ServiceA")
@@ -425,6 +433,7 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 	})
 
 	t.Run("unrelated_histories_fall_back_to_baseSHA", func(t *testing.T) {
+		t.Parallel()
 		repo, _, cfg := initTestRepo(t, "standard", "auto")
 		runGit(t, repo, "checkout", "--orphan", "feat/orphan")
 		runGit(t, repo, "rm", "-rf", ".")
@@ -441,133 +450,8 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 		}
 	})
 
-	t.Run("triple_dot_localized_stderr_falls_back_to_two_dot", func(t *testing.T) {
-		repo, _, cfg := initTestRepo(t, "standard", "auto")
-		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nvar V = 1\n")
-		runGit(t, repo, "add", ".")
-		runGit(t, repo, "commit", "-m", "add non-exempt app")
-
-		baseSHA := runGit(t, repo, "rev-parse", "main")
-		headSHA := runGit(t, repo, "rev-parse", "HEAD")
-		resolvedRepo, err := filepath.EvalSymlinks(repo)
-		if err != nil {
-			resolvedRepo = repo
-		}
-
-		// Compute baseline hash using explicit two-dot baseSHA..HEAD before overriding PATH.
-		wantHash, wantZero, err := ComputeNonExemptTreeHashWithGit(ctx, repo, &PreResolvedGit{
-			GitToplevel: resolvedRepo,
-			BaseRef:     "main",
-			DiffBase:    baseSHA,
-			HeadSHA:     headSHA,
-		}, cfg)
-		if err != nil {
-			t.Fatalf("ComputeNonExemptTreeHashWithGit(baseline): %v", err)
-		}
-		if wantZero || !sha256HexRE.MatchString(wantHash) {
-			t.Fatalf("expected valid non-zero baseline hash, got hash=%q zero=%v", wantHash, wantZero)
-		}
-
-		realGit, err := exec.LookPath("git")
-		if err != nil {
-			t.Fatalf("exec.LookPath(git): %v", err)
-		}
-
-		fakeBinDir := t.TempDir()
-		markerFile := filepath.Join(t.TempDir(), "triple_dot_hit")
-		t.Setenv("MALDREK_TEST_REAL_GIT", realGit)
-		t.Setenv("MALDREK_TEST_MARKER", markerFile)
-
-		if runtime.GOOS == "windows" {
-			t.Setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
-			wrapper := "@echo off\r\n" +
-				"setlocal enabledelayedexpansion\r\n" +
-				"for %%A in (%*) do (\r\n" +
-				"  set \"arg=%%~A\"\r\n" +
-				"  if not \"!arg:...=!\"==\"!arg!\" (\r\n" +
-				"    echo hit>>\"%MALDREK_TEST_MARKER%\"\r\n" +
-				"    echo fatal: %%~A: pas de base de fusion 1>&2\r\n" +
-				"    exit /b 128\r\n" +
-				"  )\r\n" +
-				")\r\n" +
-				"\"%MALDREK_TEST_REAL_GIT%\" %*\r\n"
-			if err := os.WriteFile(filepath.Join(fakeBinDir, "git.cmd"), []byte(wrapper), 0o755); err != nil {
-				t.Fatalf("write fake git.cmd: %v", err)
-			}
-		} else {
-			wrapper := "#!/bin/sh\n" +
-				"for arg in \"$@\"; do\n" +
-				"  case \"$arg\" in\n" +
-				"    *...*)\n" +
-				"      printf 'hit\\n' >> \"$MALDREK_TEST_MARKER\"\n" +
-				"      printf 'fatal: %s: pas de base de fusion\\n' \"$arg\" >&2\n" +
-				"      exit 128\n" +
-				"      ;;\n" +
-				"  esac\n" +
-				"done\n" +
-				"exec \"$MALDREK_TEST_REAL_GIT\" \"$@\"\n"
-			if err := os.WriteFile(filepath.Join(fakeBinDir, "git"), []byte(wrapper), 0o755); err != nil {
-				t.Fatalf("write fake git: %v", err)
-			}
-		}
-
-		t.Setenv("PATH", fakeBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-		// 1. Primary cross-OS localized stderr fallback assertion via
-		// computeNonExemptTreeHashFromGitWithRange directly (avoids cmd.exe
-		// stripping ^ from rev-parse HEAD^{commit} on Windows git.cmd shims).
-		_, _, gotHash, gotZero, err := computeNonExemptTreeHashFromGitWithRange(
-			ctx, resolvedRepo, "", "main", baseSHA, headSHA, "...", false, cfg,
-		)
-		if err != nil {
-			t.Fatalf("computeNonExemptTreeHashFromGitWithRange(localized stderr fallback): %v", err)
-		}
-		if gotZero != wantZero || gotHash != wantHash {
-			t.Fatalf("computeNonExemptTreeHashFromGitWithRange = (%q, %v), want (%q, %v)", gotHash, gotZero, wantHash, wantZero)
-		}
-		markerData, err := os.ReadFile(markerFile)
-		if err != nil || len(strings.TrimSpace(string(markerData))) == 0 {
-			t.Fatalf("expected triple-dot wrapper marker to be written, data=%q err=%v", string(markerData), err)
-		}
-
-		// 2. End-to-end ComputeNonExemptTreeHash check on POSIX (where /bin/sh
-		// preserves ^ in HEAD^{commit} / main^{commit} verbatim).
-		if runtime.GOOS != "windows" {
-			if err := os.Remove(markerFile); err != nil {
-				t.Fatalf("remove marker file: %v", err)
-			}
-			e2eHash, e2eZero, err := ComputeNonExemptTreeHash(ctx, repo, "main", "HEAD", cfg)
-			if err != nil {
-				t.Fatalf("ComputeNonExemptTreeHash(localized stderr fallback): %v", err)
-			}
-			if e2eZero != wantZero || e2eHash != wantHash {
-				t.Fatalf("ComputeNonExemptTreeHash = (%q, %v), want (%q, %v)", e2eHash, e2eZero, wantHash, wantZero)
-			}
-			e2eMarker, err := os.ReadFile(markerFile)
-			if err != nil || len(strings.TrimSpace(string(e2eMarker))) == 0 {
-				t.Fatalf("expected e2e triple-dot wrapper marker to be written, data=%q err=%v", string(e2eMarker), err)
-			}
-		}
-
-		// 3. Pre-canceled context must NOT be swallowed by the fallback.
-		canceledCtx, cancel := context.WithCancel(context.Background())
-		cancel()
-		if _, _, _, _, err := computeNonExemptTreeHashFromGitWithRange(
-			canceledCtx, resolvedRepo, "", "main", baseSHA, headSHA, "...", false, cfg,
-		); !errors.Is(err, context.Canceled) {
-			t.Errorf("computeNonExemptTreeHashFromGitWithRange(canceled) err = %v, want context.Canceled", err)
-		}
-
-		// 4. Missing git executable (exec.ErrNotFound) must NOT be swallowed by the fallback.
-		t.Setenv("PATH", t.TempDir())
-		if _, _, _, _, err := computeNonExemptTreeHashFromGitWithRange(
-			ctx, resolvedRepo, "", "main", baseSHA, headSHA, "...", false, cfg,
-		); !errors.Is(err, exec.ErrNotFound) {
-			t.Errorf("computeNonExemptTreeHashFromGitWithRange(empty PATH) err = %v, want exec.ErrNotFound", err)
-		}
-	})
-
 	t.Run("pre_canceled_context_returns_context_canceled", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "standard", "auto")
 		canceledCtx, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -588,6 +472,7 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 	})
 
 	t.Run("pre_resolved_git_matches_full_git_and_fails_closed_on_invalid_input", func(t *testing.T) {
+		t.Parallel()
 		// 1. Standard repo parity (ComputeNonExemptTreeHashWithGit + VerifyReceipt).
 		repo, home, cfg := initTestRepo(t, "standard", "auto")
 		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc Hello() string { return \"pre-resolved\" }\n")
@@ -595,7 +480,7 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 		runGit(t, repo, "commit", "-m", "code change for pre-resolved parity")
 
 		top := runGit(t, repo, "rev-parse", "--show-toplevel")
-		headSHA := runGit(t, repo, "rev-parse", "HEAD")
+		headSHA := testutil.HeadOIDPureFS(t, repo)
 		baseSHA := runGit(t, repo, "rev-parse", "main")
 		diffBase := runGit(t, repo, "merge-base", baseSHA, headSHA)
 
@@ -694,7 +579,7 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 		runGit(t, mono, "commit", "-m", "update svca and other")
 
 		monoTop := runGit(t, mono, "rev-parse", "--show-toplevel")
-		monoHead := runGit(t, mono, "rev-parse", "HEAD")
+		monoHead := testutil.HeadOIDPureFS(t, mono)
 		monoBase := runGit(t, mono, "rev-parse", "main")
 		monoDiffBase := runGit(t, mono, "merge-base", monoBase, monoHead)
 
@@ -773,6 +658,133 @@ func TestSweepReceiptHashExemptVsCodeChange(t *testing.T) {
 	})
 }
 
+func TestSweepReceiptTripleDotLocalizedStderrFallbackEnv(t *testing.T) {
+	ctx := context.Background()
+	repo, _, cfg := initTestRepo(t, "standard", "auto")
+	writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nvar V = 1\n")
+	runGit(t, repo, "add", ".")
+	runGit(t, repo, "commit", "-m", "add non-exempt app")
+
+	baseSHA := runGit(t, repo, "rev-parse", "main")
+	headSHA := testutil.HeadOIDPureFS(t, repo)
+	resolvedRepo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		resolvedRepo = repo
+	}
+
+	// Compute baseline hash using explicit two-dot baseSHA..HEAD before overriding PATH.
+	wantHash, wantZero, err := ComputeNonExemptTreeHashWithGit(ctx, repo, &PreResolvedGit{
+		GitToplevel: resolvedRepo,
+		BaseRef:     "main",
+		DiffBase:    baseSHA,
+		HeadSHA:     headSHA,
+	}, cfg)
+	if err != nil {
+		t.Fatalf("ComputeNonExemptTreeHashWithGit(baseline): %v", err)
+	}
+	if wantZero || !sha256HexRE.MatchString(wantHash) {
+		t.Fatalf("expected valid non-zero baseline hash, got hash=%q zero=%v", wantHash, wantZero)
+	}
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatalf("exec.LookPath(git): %v", err)
+	}
+
+	fakeBinDir := t.TempDir()
+	markerFile := filepath.Join(t.TempDir(), "triple_dot_hit")
+	t.Setenv("MALDREK_TEST_REAL_GIT", realGit)
+	t.Setenv("MALDREK_TEST_MARKER", markerFile)
+
+	if runtime.GOOS == "windows" {
+		t.Setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+		wrapper := "@echo off\r\n" +
+			"setlocal enabledelayedexpansion\r\n" +
+			"for %%A in (%*) do (\r\n" +
+			"  set \"arg=%%~A\"\r\n" +
+			"  if not \"!arg:...=!\"==\"!arg!\" (\r\n" +
+			"    echo hit>>\"%MALDREK_TEST_MARKER%\"\r\n" +
+			"    echo fatal: %%~A: pas de base de fusion 1>&2\r\n" +
+			"    exit /b 128\r\n" +
+			"  )\r\n" +
+			")\r\n" +
+			"\"%MALDREK_TEST_REAL_GIT%\" %*\r\n"
+		if err := os.WriteFile(filepath.Join(fakeBinDir, "git.cmd"), []byte(wrapper), 0o755); err != nil {
+			t.Fatalf("write fake git.cmd: %v", err)
+		}
+	} else {
+		wrapper := "#!/bin/sh\n" +
+			"for arg in \"$@\"; do\n" +
+			"  case \"$arg\" in\n" +
+			"    *...*)\n" +
+			"      printf 'hit\\n' >> \"$MALDREK_TEST_MARKER\"\n" +
+			"      printf 'fatal: %s: pas de base de fusion\\n' \"$arg\" >&2\n" +
+			"      exit 128\n" +
+			"      ;;\n" +
+			"  esac\n" +
+			"done\n" +
+			"exec \"$MALDREK_TEST_REAL_GIT\" \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(fakeBinDir, "git"), []byte(wrapper), 0o755); err != nil {
+			t.Fatalf("write fake git: %v", err)
+		}
+	}
+
+	t.Setenv("PATH", fakeBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// 1. Primary cross-OS localized stderr fallback assertion via
+	// computeNonExemptTreeHashFromGitWithRange directly (avoids cmd.exe
+	// stripping ^ from rev-parse HEAD^{commit} on Windows git.cmd shims).
+	_, _, gotHash, gotZero, err := computeNonExemptTreeHashFromGitWithRange(
+		ctx, resolvedRepo, "", "main", baseSHA, headSHA, "...", false, cfg,
+	)
+	if err != nil {
+		t.Fatalf("computeNonExemptTreeHashFromGitWithRange(localized stderr fallback): %v", err)
+	}
+	if gotZero != wantZero || gotHash != wantHash {
+		t.Fatalf("computeNonExemptTreeHashFromGitWithRange = (%q, %v), want (%q, %v)", gotHash, gotZero, wantHash, wantZero)
+	}
+	markerData, err := os.ReadFile(markerFile)
+	if err != nil || len(strings.TrimSpace(string(markerData))) == 0 {
+		t.Fatalf("expected triple-dot wrapper marker to be written, data=%q err=%v", string(markerData), err)
+	}
+
+	// 2. End-to-end ComputeNonExemptTreeHash check on POSIX (where /bin/sh
+	// preserves ^ in HEAD^{commit} / main^{commit} verbatim).
+	if runtime.GOOS != "windows" {
+		if err := os.Remove(markerFile); err != nil {
+			t.Fatalf("remove marker file: %v", err)
+		}
+		e2eHash, e2eZero, err := ComputeNonExemptTreeHash(ctx, repo, "main", "HEAD", cfg)
+		if err != nil {
+			t.Fatalf("ComputeNonExemptTreeHash(localized stderr fallback): %v", err)
+		}
+		if e2eZero != wantZero || e2eHash != wantHash {
+			t.Fatalf("ComputeNonExemptTreeHash = (%q, %v), want (%q, %v)", e2eHash, e2eZero, wantHash, wantZero)
+		}
+		e2eMarker, err := os.ReadFile(markerFile)
+		if err != nil || len(strings.TrimSpace(string(e2eMarker))) == 0 {
+			t.Fatalf("expected e2e triple-dot wrapper marker to be written, data=%q err=%v", string(e2eMarker), err)
+		}
+	}
+
+	// 3. Pre-canceled context must NOT be swallowed by the fallback.
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, _, _, err := computeNonExemptTreeHashFromGitWithRange(
+		canceledCtx, resolvedRepo, "", "main", baseSHA, headSHA, "...", false, cfg,
+	); !errors.Is(err, context.Canceled) {
+		t.Errorf("computeNonExemptTreeHashFromGitWithRange(canceled) err = %v, want context.Canceled", err)
+	}
+
+	// 4. Missing git executable (exec.ErrNotFound) must NOT be swallowed by the fallback.
+	t.Setenv("PATH", t.TempDir())
+	if _, _, _, _, err := computeNonExemptTreeHashFromGitWithRange(
+		ctx, resolvedRepo, "", "main", baseSHA, headSHA, "...", false, cfg,
+	); !errors.Is(err, exec.ErrNotFound) {
+		t.Errorf("computeNonExemptTreeHashFromGitWithRange(empty PATH) err = %v, want exec.ErrNotFound", err)
+	}
+}
+
 func TestSweepReceiptVerifyEnforcesAllRequiredPassesIncludingRefactoring(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -795,7 +807,7 @@ func TestSweepReceiptVerifyEnforcesAllRequiredPassesIncludingRefactoring(t *test
 	runGit(t, repo, "add", ".")
 	runGit(t, repo, "commit", "-m", "feature code")
 
-	head := runGit(t, repo, "rev-parse", "HEAD")
+	head := testutil.HeadOIDPureFS(t, repo)
 	treeHash, zero, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
 	if err != nil || zero {
 		t.Fatalf("ComputeNonExemptTreeHash: hash=%q zero=%v err=%v", treeHash, zero, err)
@@ -1057,7 +1069,7 @@ func TestSweepReceiptVerifyEnforcesHardBan3DistinctTriager(t *testing.T) {
 			runGit(t, repo, "add", ".")
 			runGit(t, repo, "commit", "-m", "code edit")
 
-			head := runGit(t, repo, "rev-parse", "HEAD")
+			head := testutil.HeadOIDPureFS(t, repo)
 			treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
 			if err != nil {
 				t.Fatalf("ComputeNonExemptTreeHash: %v", err)
@@ -1111,7 +1123,7 @@ func TestSweepReceiptVerifyEnforcesHardBan3DistinctTriager(t *testing.T) {
 		runGit(t, repo, "add", ".")
 		runGit(t, repo, "commit", "-m", "code edit")
 
-		head := runGit(t, repo, "rev-parse", "HEAD")
+		head := testutil.HeadOIDPureFS(t, repo)
 		treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
 		if err != nil {
 			t.Fatalf("ComputeNonExemptTreeHash: %v", err)
@@ -1139,9 +1151,11 @@ func TestSweepReceiptVerifyEnforcesHardBan3DistinctTriager(t *testing.T) {
 }
 
 func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("mode_excluded_fails_closed_without_disk_or_git_io", func(t *testing.T) {
+		t.Parallel()
 		nonExistent := filepath.Join(t.TempDir(), "does-not-exist-excluded")
 		home := t.TempDir()
 		exclCfg, _ := config.DefaultConfigForProfile("strict")
@@ -1173,6 +1187,7 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 	})
 
 	t.Run("json_non_nil_arrays_no_html_escape_and_non_mutating_secret_redaction", func(t *testing.T) {
+		t.Parallel()
 		const htmlPayload = "<script>&>"
 		const secretToken = "ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
 		if strings.Contains(prescreens.RedactSecretsInText(secretToken), secretToken) {
@@ -1319,45 +1334,8 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		}
 	})
 
-	t.Run("symlink_oversize_and_home_isolation_hardening", func(t *testing.T) {
-		repo, home, cfg := initTestRepo(t, "strict", "subagents")
-		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc Hello() string { return \"sec\" }\n")
-		runGit(t, repo, "add", ".")
-		runGit(t, repo, "commit", "-m", "sec test")
-
-		head := runGit(t, repo, "rev-parse", "HEAD")
-		treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
-		if err != nil {
-			t.Fatalf("ComputeNonExemptTreeHash: %v", err)
-		}
-
-		// Custom --home ignores ambient XDG_STATE_HOME pointing outside --home.
-		outsideState := filepath.Join(t.TempDir(), "ambient-outside-state")
-		t.Setenv("XDG_STATE_HOME", outsideState)
-		storeDir, err := ResolveReceiptStoreDir(repo, config.ResolveOptions{HomeDir: home})
-		if err != nil {
-			t.Fatalf("ResolveReceiptStoreDir: %v", err)
-		}
-		if strings.HasPrefix(storeDir, outsideState) {
-			t.Errorf("ResolveReceiptStoreDir escaped --home into ambient XDG_STATE_HOME: %s", storeDir)
-		}
-
-		receiptPath, err := RecordPendingReceipt(repo, "main", head, treeHash, false, []string{PassCodeReview}, cfg, config.ResolveOptions{HomeDir: home})
-		if err != nil {
-			t.Fatalf("RecordPendingReceipt: %v", err)
-		}
-
-		// Oversize receipt (> 256 KiB) fails closed with ErrFileTooLarge.
-		oversize := strings.Repeat(" ", int(maxReceiptBytes)+64)
-		if err := os.WriteFile(receiptPath, []byte(oversize), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := VerifyReceipt(ctx, repo, VerifyOptions{BaseRef: "main", HomeDir: home, Config: cfg}); !errors.Is(err, fsutil.ErrFileTooLarge) {
-			t.Errorf("expected ErrFileTooLarge for >256 KiB receipt, got %v", err)
-		}
-	})
-
 	t.Run("global_mode_subdir_alignment_and_isolation_invariants", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
 		gRepo := filepath.Join(tmp, "global_repo")
@@ -1396,7 +1374,7 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		runGit(t, gRepo, "add", ".")
 		runGit(t, gRepo, "commit", "-m", "edit root and sub")
 
-		headSHA := runGit(t, gRepo, "rev-parse", "HEAD")
+		headSHA := testutil.HeadOIDPureFS(t, gRepo)
 		baseSHA := runGit(t, gRepo, "rev-parse", "main")
 		gTop, err := filepath.EvalSymlinks(gRepo)
 		if err != nil {
@@ -1551,7 +1529,7 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		if err != nil || svcCfg.Mode != config.ModeProject {
 			t.Fatalf("config.Load(svcA) = (%+v, %v), want ModeProject", svcCfg, err)
 		}
-		svcHead := runGit(t, mono, "rev-parse", "HEAD")
+		svcHead := testutil.HeadOIDPureFS(t, mono)
 		svcHash, _, err := ComputeNonExemptTreeHash(ctx, svcA, "main", svcHead, svcCfg)
 		if err != nil {
 			t.Fatalf("ComputeNonExemptTreeHash(svcA): %v", err)
@@ -1598,11 +1576,12 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 	})
 
 	t.Run("PRE130_SEC7_MonotonicRequiredPassesAndAlwaysAuditVerify", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "strict", "subagents")
 		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc Sec7() int { return 1 }\n")
 		runGit(t, repo, "add", ".")
 		runGit(t, repo, "commit", "-m", "sec7 change")
-		headSHA := runGit(t, repo, "rev-parse", "HEAD")
+		headSHA := testutil.HeadOIDPureFS(t, repo)
 		treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
 		if err != nil {
 			t.Fatalf("ComputeNonExemptTreeHash: %v", err)
@@ -1632,7 +1611,7 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 		writeTestFile(t, filepath.Join(repoAlways, "src", "always.go"), "package app\n\nfunc Always() int { return 2 }\n")
 		runGit(t, repoAlways, "add", ".")
 		runGit(t, repoAlways, "commit", "-m", "always change")
-		headAlways := runGit(t, repoAlways, "rev-parse", "HEAD")
+		headAlways := testutil.HeadOIDPureFS(t, repoAlways)
 		hashAlways, _, err := ComputeNonExemptTreeHash(ctx, repoAlways, "main", headAlways, cfgAlways)
 		if err != nil {
 			t.Fatalf("ComputeNonExemptTreeHash(always): %v", err)
@@ -1662,6 +1641,7 @@ func TestSweepReceiptModeExcludedAndJSONHardening(t *testing.T) {
 	})
 
 	t.Run("PRE130_SEC8_PreCommitFixVerifyBoundToStagedDiff", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "strict", "subagents")
 		writeTestFile(t, filepath.Join(repo, "src", "fix.go"), "package app\n\nfunc Fix() int { return 1 }\n")
 		runGit(t, repo, "add", "src/fix.go")
@@ -2111,6 +2091,45 @@ func jsonStringLiteral(t *testing.T, s string) string {
 	return string(b)
 }
 
+func TestSweepReceiptSymlinkOversizeAndHomeIsolationEnv(t *testing.T) {
+	ctx := context.Background()
+	repo, home, cfg := initTestRepo(t, "strict", "subagents")
+	writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc Hello() string { return \"sec\" }\n")
+	runGit(t, repo, "add", ".")
+	runGit(t, repo, "commit", "-m", "sec test")
+
+	head := testutil.HeadOIDPureFS(t, repo)
+	treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
+	if err != nil {
+		t.Fatalf("ComputeNonExemptTreeHash: %v", err)
+	}
+
+	// Custom --home ignores ambient XDG_STATE_HOME pointing outside --home.
+	outsideState := filepath.Join(t.TempDir(), "ambient-outside-state")
+	t.Setenv("XDG_STATE_HOME", outsideState)
+	storeDir, err := ResolveReceiptStoreDir(repo, config.ResolveOptions{HomeDir: home})
+	if err != nil {
+		t.Fatalf("ResolveReceiptStoreDir: %v", err)
+	}
+	if strings.HasPrefix(storeDir, outsideState) {
+		t.Errorf("ResolveReceiptStoreDir escaped --home into ambient XDG_STATE_HOME: %s", storeDir)
+	}
+
+	receiptPath, err := RecordPendingReceipt(repo, "main", head, treeHash, false, []string{PassCodeReview}, cfg, config.ResolveOptions{HomeDir: home})
+	if err != nil {
+		t.Fatalf("RecordPendingReceipt: %v", err)
+	}
+
+	// Oversize receipt (> 256 KiB) fails closed with ErrFileTooLarge.
+	oversize := strings.Repeat(" ", int(maxReceiptBytes)+64)
+	if err := os.WriteFile(receiptPath, []byte(oversize), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyReceipt(ctx, repo, VerifyOptions{BaseRef: "main", HomeDir: home, Config: cfg}); !errors.Is(err, fsutil.ErrFileTooLarge) {
+		t.Errorf("expected ErrFileTooLarge for >256 KiB receipt, got %v", err)
+	}
+}
+
 func TestSweepReceiptVerifierReleaseAndModelFloorEnforcement(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -2135,7 +2154,7 @@ func TestSweepReceiptVerifierReleaseAndModelFloorEnforcement(t *testing.T) {
 	runGit(t, repo, "add", ".")
 	runGit(t, repo, "commit", "-m", "add cli and changelog")
 
-	head := runGit(t, repo, "rev-parse", "HEAD")
+	head := testutil.HeadOIDPureFS(t, repo)
 	treeHash, zero, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
 	if err != nil || zero {
 		t.Fatalf("ComputeNonExemptTreeHash: hash=%q zero=%v err=%v", treeHash, zero, err)
@@ -2358,7 +2377,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\nfunc L() int { return 1 }\n")
 		runGit(t, repo, "add", ".")
 		runGit(t, repo, "commit", "-m", "light change")
-		head := runGit(t, repo, "rev-parse", "HEAD")
+		head := testutil.HeadOIDPureFS(t, repo)
 		treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -2397,7 +2416,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\nfunc S() int { return 1 }\n")
 		runGit(t, repo, "add", ".")
 		runGit(t, repo, "commit", "-m", "standard change")
-		head := runGit(t, repo, "rev-parse", "HEAD")
+		head := testutil.HeadOIDPureFS(t, repo)
 		treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -2479,7 +2498,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\nfunc X() int { return 1 }\n")
 		runGit(t, repo, "add", ".")
 		runGit(t, repo, "commit", "-m", "strict change")
-		head := runGit(t, repo, "rev-parse", "HEAD")
+		head := testutil.HeadOIDPureFS(t, repo)
 		treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -4221,7 +4240,7 @@ func TestSweepReceiptProfileScaledEnforcementAndFixVerifyHardBan3(t *testing.T) 
 				writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\nfunc V() int { return 1 }\n")
 				runGit(t, repo, "add", ".")
 				runGit(t, repo, "commit", "-m", "change")
-				head := runGit(t, repo, "rev-parse", "HEAD")
+				head := testutil.HeadOIDPureFS(t, repo)
 				treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
 				if err != nil {
 					t.Fatal(err)
@@ -4258,7 +4277,7 @@ func TestStampPassArchitectRequired(t *testing.T) {
 	writeTestFile(t, filepath.Join(repo, "src", "arch.go"), "package app\nfunc A() int { return 1 }\n")
 	runGit(t, repo, "add", ".")
 	runGit(t, repo, "commit", "-m", "feat: arch")
-	head := runGit(t, repo, "rev-parse", "HEAD")
+	head := testutil.HeadOIDPureFS(t, repo)
 	treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -4371,7 +4390,7 @@ func TestVerifyReceiptCrossBranchHeadAndTargetBranch(t *testing.T) {
 	writeTestFile(t, filepath.Join(repo, "clean.go"), "package clean\nfunc Ok() int { return 1 }\n")
 	runGit(t, repo, "add", "clean.go")
 	runGit(t, repo, "commit", "-m", "feat: clean")
-	cleanSHA := runGit(t, repo, "rev-parse", "HEAD")
+	cleanSHA := testutil.HeadOIDPureFS(t, repo)
 
 	treeHash, zeroExit, err := ComputeNonExemptTreeHash(ctx, repo, "main", cleanSHA, cfg)
 	if err != nil || zeroExit {
@@ -4398,12 +4417,12 @@ func TestVerifyReceiptCrossBranchHeadAndTargetBranch(t *testing.T) {
 
 	// Create unswept branch and switch back to main.
 	runGit(t, repo, "checkout", "main")
-	runGit(t, repo, "checkout", "-b", "feat/unswept")
+	testutil.SetBranchPureFS(t, repo, "feat/unswept")
 	writeTestFile(t, filepath.Join(repo, "unswept.go"), "package unswept\n")
 	runGit(t, repo, "add", "unswept.go")
 	runGit(t, repo, "commit", "-m", "feat: unswept")
 	runGit(t, repo, "checkout", "main")
-	mainHEAD := runGit(t, repo, "rev-parse", "HEAD")
+	mainHEAD := testutil.HeadOIDPureFS(t, repo)
 
 	// (1) On main: --base main --head feat/clean succeeds with and without TargetBranch.
 	for _, tb := range []string{"", "feat/clean"} {
@@ -4510,7 +4529,7 @@ func TestSweepReceiptBuildExemptPatternsGlobalModeZeroExempt(t *testing.T) {
 	writeTestFile(t, filepath.Join(repo, "docs", "nits", "style.md"), "# Style\n")
 	runGit(t, repo, "add", "docs/nits/style.md")
 	runGit(t, repo, "commit", "-m", "nit")
-	head := runGit(t, repo, "rev-parse", "HEAD")
+	head := testutil.HeadOIDPureFS(t, repo)
 
 	_, projZero, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, projCfg)
 	if err != nil || !projZero {
@@ -4584,7 +4603,7 @@ func TestMultiHarnessTierMapIsolationReceipts(t *testing.T) {
 	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc Run() int { return 1 }\n")
 	runGit(t, repo, "add", "app.go")
 	runGit(t, repo, "commit", "-m", "feat: run")
-	headSHA := runGit(t, repo, "rev-parse", "HEAD")
+	headSHA := testutil.HeadOIDPureFS(t, repo)
 	treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
 	if err != nil {
 		t.Fatal(err)

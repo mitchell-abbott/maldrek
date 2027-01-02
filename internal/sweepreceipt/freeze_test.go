@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func TestSweepReceiptFreezeAndAllowOnceLifecycle(t *testing.T) {
@@ -26,7 +27,7 @@ func TestSweepReceiptFreezeAndAllowOnceLifecycle(t *testing.T) {
 		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc Hello() string { return \"frozen\" }\n")
 		runGit(t, repo, "add", ".")
 		runGit(t, repo, "commit", "-m", "code change before freeze")
-		headSHA := runGit(t, repo, "rev-parse", "HEAD")
+		headSHA := testutil.HeadOIDPureFS(t, repo)
 
 		fixedNow := time.Date(2026, 12, 19, 22, 30, 0, 0, time.UTC)
 		opts := FreezeOptions{
@@ -319,7 +320,7 @@ func TestSweepReceiptFreezeAndAllowOnceLifecycle(t *testing.T) {
 		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc Hello() string { return \"c1\" }\n")
 		runGit(t, repo, "add", ".")
 		runGit(t, repo, "commit", "-m", "commit 1")
-		commit1SHA := runGit(t, repo, "rev-parse", "HEAD")
+		commit1SHA := testutil.HeadOIDPureFS(t, repo)
 
 		hash1, zero1, err := ComputeNonExemptTreeHash(ctx, repo, "main", commit1SHA, cfg)
 		if err != nil || zero1 {
@@ -344,7 +345,7 @@ func TestSweepReceiptFreezeAndAllowOnceLifecycle(t *testing.T) {
 		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc Hello() string { return \"c2\" }\n")
 		runGit(t, repo, "add", ".")
 		runGit(t, repo, "commit", "-m", "commit 2 unswept")
-		commit2SHA := runGit(t, repo, "rev-parse", "HEAD")
+		commit2SHA := testutil.HeadOIDPureFS(t, repo)
 
 		// Default HEAD (commit2) fails; explicit HeadRef=commit1SHA passes!
 		resHead, err := VerifyReceipt(ctx, repo, VerifyOptions{BaseRef: "main", HomeDir: home, Config: cfg})
@@ -421,7 +422,7 @@ func TestSweepReceiptFreezeAndAllowOnceLifecycle(t *testing.T) {
 		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc Hello() string { return \"preresolved\" }\n")
 		runGit(t, repo, "add", ".")
 		runGit(t, repo, "commit", "-m", "commit for pre-resolved freeze")
-		headSHA := runGit(t, repo, "rev-parse", "HEAD")
+		headSHA := testutil.HeadOIDPureFS(t, repo)
 
 		treeHash, zeroChange, err := ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
 		if err != nil || zeroChange {
@@ -541,7 +542,7 @@ func TestSweepReceiptFreezeAndAllowOnceLifecycle(t *testing.T) {
 		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package app\n\nfunc FixVerify() string { return \"v1\" }\n")
 		runGit(t, repo, "add", ".")
 		runGit(t, repo, "commit", "-m", "commit for fix-verify tests")
-		headSHA := runGit(t, repo, "rev-parse", "HEAD")
+		headSHA := testutil.HeadOIDPureFS(t, repo)
 		baseSHA := runGit(t, repo, "rev-parse", "main")
 
 		treeHash, zeroChange, err := ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)

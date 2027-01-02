@@ -104,9 +104,7 @@ func TestGitRepoHelpersEndToEnd(t *testing.T) {
 	}
 
 	// Create feature branch with changes + excluded path
-	if _, err := RunGit(ctx, dir, "checkout", "-b", "feat/demo"); err != nil {
-		t.Fatal(err)
-	}
+	testutil.SetBranchPureFS(t, dir, "feat/demo")
 	if err := os.MkdirAll(filepath.Join(dir, "docs", "nits"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1793,4 +1791,283 @@ func TestListLinkedWorktreesPureFS(t *testing.T) {
 			t.Fatalf("entry[2] unexpected: %+v", e2)
 		}
 	})
+}
+
+func TestIsGitIgnorecasePureFSAndFallbacks(t *testing.T) {
+	// Uses t.Setenv for 0-spawn verification and GIT_CONFIG_* fallback tests; intentionally NOT parallel.
+	ctx := context.Background()
+
+	t.Run("parser_cases", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			content string
+			wantVal bool
+			wantDef bool
+		}{
+			{"explicit_true", "[core]\n\tignorecase = true\n", true, true},
+			{"explicit_false", "[core]\n\tignorecase = false\n", false, true},
+			{"last_wins", "[core]\n\tignorecase = true\n\tignorecase = no\n", false, true},
+			{"trailing_comment", "[CORE] # header comment\n\tIgnoreCase = On ; inline\n", true, true},
+			{"numeric_zero", "[core]\n\tignorecase = 0\n", false, true},
+			{"numeric_one", "[core]\n\tignorecase = 1\n", true, true},
+			{"bare_key_true", "[core]\n\tignorecase\n", true, true},
+			{"bare_key_comment", "[core]\n\tignorecase # bare\n", true, true},
+			{"absent_not_definitive", "[core]\n\tfilemode = true\n", false, false},
+			{"include_bails", "[core]\n\tignorecase = true\n[include]\n\tpath = extra\n", false, false},
+			{"includeif_bails", "[core]\n\tignorecase = true\n[includeIf \"gitdir:foo/\"]\n\tpath = extra\n", false, false},
+			{"extensions_bails", "[core]\n\tignorecase = true\n[extensions]\n\tworktreeConfig = true\n", false, false},
+			{"malformed_header_bails", "[core\n\tignorecase = true\n", false, false},
+			{"continuation_bails", "[core]\n\tignorecase = true\\\n\tfoo\n", false, false},
+			{"quoted_val_bails", "[core]\n\tignorecase = \"true\"\n", false, false},
+			{"unrecognized_val_bails", "[core]\n\tignorecase = maybe\n", false, false},
+			{"other_section_ignored", "[other]\n\tignorecase = true\n[core]\n\tignorecase = false\n", false, true},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				gotVal, gotDef := parseCoreIgnorecasePureFS(tc.content)
+				if gotVal != tc.wantVal || gotDef != tc.wantDef {
+					t.Fatalf("parseCoreIgnorecasePureFS(%q) = (%v, %v), want (%v, %v)", tc.content, gotVal, gotDef, tc.wantVal, tc.wantDef)
+				}
+			})
+		}
+	})
+
+	repo := initTestRepo(t, "main")
+	cfgPath := filepath.Join(repo, ".git", "config")
+	origCfg, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, append(append([]byte{}, origCfg...), []byte("\n[core]\n\tignorecase = true\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Linked worktree inherits commondir config (0 spawns when config.worktree is absent).
+	wtDir := filepath.Join(t.TempDir(), "wt-icase")
+	if res, err := RunGit(ctx, repo, "worktree", "add", "-b", "feat/icase", wtDir); err != nil {
+		t.Fatalf("git worktree add failed: %v (%s)", err, res.Stderr)
+	}
+
+	origPATH := os.Getenv("PATH")
+	fakeBinDir := t.TempDir()
+	writeFakeGit(t, fakeBinDir)
+	t.Setenv("PATH", fakeBinDir)
+
+	if !IsGitIgnorecase(ctx, repo) {
+		t.Fatalf("IsGitIgnorecase(repo, 0-spawn) = false, want true")
+	}
+	if !IsGitIgnorecase(ctx, wtDir) {
+		t.Fatalf("IsGitIgnorecase(wtDir, 0-spawn) = false, want true")
+	}
+
+	// Change to false and verify 0-spawn returns false.
+	if err := os.WriteFile(cfgPath, append(append([]byte{}, origCfg...), []byte("\n[core]\n\tignorecase = false\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if IsGitIgnorecase(ctx, repo) {
+		t.Fatalf("IsGitIgnorecase(repo=false, 0-spawn) = true, want false")
+	}
+
+	// Restore real PATH for fallback paths.
+	t.Setenv("PATH", origPATH)
+
+	// config.worktree overrides commondir config (when extensions.worktreeConfig is enabled).
+	if _, err := RunGit(ctx, repo, "config", "extensions.worktreeConfig", "true"); err != nil {
+		t.Fatal(err)
+	}
+	wtCtrl := ResolveGitControlDirsPureFS(wtDir)
+	if err := os.WriteFile(filepath.Join(wtCtrl.GitDir, "config.worktree"), []byte("[core]\n\tignorecase = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !IsGitIgnorecase(ctx, wtDir) {
+		t.Fatalf("IsGitIgnorecase(wtDir with config.worktree=true) = false, want true")
+	}
+
+	// GIT_CONFIG_* env override bypasses pure-FS scan.
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "core.ignorecase")
+	t.Setenv("GIT_CONFIG_VALUE_0", "true")
+	if !IsGitIgnorecase(ctx, repo) {
+		t.Fatalf("IsGitIgnorecase(repo with GIT_CONFIG_COUNT override=true) = false, want true")
+	}
+}
+
+func TestResolveCurrentBranchPureFSAndCurrentBranchFastPath(t *testing.T) {
+	// Uses t.Setenv for 0-spawn verification; intentionally NOT parallel.
+	ctx := context.Background()
+
+	repo := initTestRepo(t, "main")
+	wtDir := filepath.Join(t.TempDir(), "wt-branch")
+	if res, err := RunGit(ctx, repo, "worktree", "add", "-b", "feat/wt-branch", wtDir); err != nil {
+		t.Fatalf("git worktree add failed: %v (%s)", err, res.Stderr)
+	}
+	wantRepo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantWT, err := filepath.EvalSymlinks(wtDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Packed-refs branch repo.
+	packedRepo := initTestRepo(t, "main")
+	if _, err := RunGit(ctx, packedRepo, "pack-refs", "--all", "--prune"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Detached HEAD repo.
+	detachedRepo := initTestRepo(t, "main")
+	detachedSHA, err := HeadSHA(ctx, detachedRepo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RunGit(ctx, detachedRepo, "checkout", "--detach", detachedSHA); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unborn repo.
+	unbornRepo := t.TempDir()
+	testutil.CloneGitRepo(t, unbornRepo, "feat/unborn")
+	wantUnborn, err := filepath.EvalSymlinks(unbornRepo)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Evil/C1 repos.
+	evilRepo := initTestRepo(t, "main")
+	evilSHA, err := HeadSHA(ctx, evilRepo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(evilRepo, ".git", "refs", "heads", "-evil"), []byte(evilSHA+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(evilRepo, ".git", "HEAD"), []byte("ref: refs/heads/-evil\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reftable sentinel repo.
+	reftableRepo := initTestRepo(t, "main")
+	if err := os.MkdirAll(filepath.Join(reftableRepo, ".git", "reftable"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wantReftable, err := filepath.EvalSymlinks(reftableRepo)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify 0-spawn fast paths via fake git.
+	origPATH := os.Getenv("PATH")
+	fakeBinDir := t.TempDir()
+	writeFakeGit(t, fakeBinDir)
+	t.Setenv("PATH", fakeBinDir)
+
+	if root, br := ResolveCurrentBranchPureFS(repo); root != wantRepo || br != "main" {
+		t.Fatalf("ResolveCurrentBranchPureFS(repo) = (%q, %q), want (%q, main)", root, br, wantRepo)
+	}
+	if root, br := ResolveCurrentBranchPureFS(wtDir); root != wantWT || br != "feat/wt-branch" {
+		t.Fatalf("ResolveCurrentBranchPureFS(wtDir) = (%q, %q), want (%q, feat/wt-branch)", root, br, wantWT)
+	}
+	if root, br := ResolveCurrentBranchPureFS(unbornRepo); root != wantUnborn || br != "feat/unborn" {
+		t.Fatalf("ResolveCurrentBranchPureFS(unborn) = (%q, %q), want (%q, feat/unborn)", root, br, wantUnborn)
+	}
+	if root, br := ResolveCurrentBranchPureFS(detachedRepo); root == "" || br != "" {
+		t.Fatalf("ResolveCurrentBranchPureFS(detached) = (%q, %q), want (root, \"\")", root, br)
+	}
+	if root, br := ResolveCurrentBranchPureFS(evilRepo); root == "" || br != "" {
+		t.Fatalf("ResolveCurrentBranchPureFS(-evil) = (%q, %q), want (root, \"\")", root, br)
+	}
+	if root, br := ResolveCurrentBranchPureFS(reftableRepo); root != wantReftable || br != "" {
+		t.Fatalf("ResolveCurrentBranchPureFS(reftable) = (%q, %q), want (%q, \"\")", root, br, wantReftable)
+	}
+
+	if br, err := CurrentBranch(ctx, repo); err != nil || br != "main" {
+		t.Fatalf("CurrentBranch(repo, 0-spawn) = (%q, %v), want (main, nil)", br, err)
+	}
+	if br, err := CurrentBranch(ctx, packedRepo); err != nil || br != "main" {
+		t.Fatalf("CurrentBranch(packedRepo, 0-spawn) = (%q, %v), want (main, nil)", br, err)
+	}
+	if br, err := CurrentBranch(ctx, wtDir); err != nil || br != "feat/wt-branch" {
+		t.Fatalf("CurrentBranch(wtDir, 0-spawn) = (%q, %v), want (feat/wt-branch, nil)", br, err)
+	}
+	if br, err := CurrentBranch(ctx, detachedRepo); err != nil || br != "HEAD" {
+		t.Fatalf("CurrentBranch(detached, 0-spawn) = (%q, %v), want (HEAD, nil)", br, err)
+	}
+	if _, err := CurrentBranch(ctx, evilRepo); !errors.Is(err, ErrInvalidRef) {
+		t.Fatalf("CurrentBranch(-evil, 0-spawn) err = %v, want ErrInvalidRef", err)
+	}
+
+	// Cancelled ctx fails closed.
+	cancelledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := CurrentBranch(cancelledCtx, repo); !errors.Is(err, context.Canceled) {
+		t.Fatalf("CurrentBranch(cancelled) err = %v, want context.Canceled", err)
+	}
+
+	// Missing git fails closed.
+	t.Setenv("PATH", "")
+	if _, err := CurrentBranch(ctx, repo); err == nil {
+		t.Fatalf("CurrentBranch(PATH=\"\") expected fail-closed exec error, got nil")
+	}
+
+	// Restore real PATH for unborn and reftable fallback behavior.
+	t.Setenv("PATH", origPATH)
+	if _, err := CurrentBranch(ctx, unbornRepo); err == nil {
+		t.Fatalf("CurrentBranch(unbornRepo) expected error from git rev-parse fallback, got nil")
+	}
+}
+
+func TestBatchResolveRefsSuccessFallbackAndErrors(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	repo := initTestRepo(t, "main")
+	sha1, err := HeadSHA(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.SetBranchPureFS(t, repo, "feat/second")
+	testutil.CommitFile(t, repo, "second.txt", "two\n", "second commit")
+	sha2, err := HeadSHA(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RunGit(ctx, repo, "tag", "-a", "v1-ann", "-m", "annotated", sha1); err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty refs returns (nil, true, nil).
+	if got, ok, err := BatchResolveRefs(ctx, repo); err != nil || !ok || got != nil {
+		t.Fatalf("BatchResolveRefs(empty) = (%v, %v, %v), want (nil, true, nil)", got, ok, err)
+	}
+
+	// 2-ref batch.
+	got2, ok, err := BatchResolveRefs(ctx, repo, "main", "feat/second")
+	if err != nil || !ok || !slices.Equal(got2, []string{sha1, sha2}) {
+		t.Fatalf("BatchResolveRefs(2 refs) = (%v, %v, %v), want ([%s %s], true, nil)", got2, ok, err, sha1, sha2)
+	}
+
+	// 3-ref batch including annotated tag peeled to commit.
+	got3, ok, err := BatchResolveRefs(ctx, repo, "main", "v1-ann", "HEAD")
+	if err != nil || !ok || !slices.Equal(got3, []string{sha1, sha1, sha2}) {
+		t.Fatalf("BatchResolveRefs(3 refs) = (%v, %v, %v), want ([%s %s %s], true, nil)", got3, ok, err, sha1, sha1, sha2)
+	}
+
+	// Non-fatal miss returns (nil, false, nil).
+	if got, ok, err := BatchResolveRefs(ctx, repo, "main", "refs/heads/does-not-exist"); err != nil || ok || got != nil {
+		t.Fatalf("BatchResolveRefs(missing) = (%v, %v, %v), want (nil, false, nil)", got, ok, err)
+	}
+
+	// Invalid ref fails closed with ErrInvalidRef.
+	if _, ok, err := BatchResolveRefs(ctx, repo, "main", "--bad"); !errors.Is(err, ErrInvalidRef) || ok {
+		t.Fatalf("BatchResolveRefs(invalid) = (ok=%v, err=%v), want (false, ErrInvalidRef)", ok, err)
+	}
+
+	// Cancelled context fails closed.
+	cancelledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, ok, err := BatchResolveRefs(cancelledCtx, repo, "main"); !errors.Is(err, context.Canceled) || ok {
+		t.Fatalf("BatchResolveRefs(cancelled) = (ok=%v, err=%v), want (false, context.Canceled)", ok, err)
+	}
 }

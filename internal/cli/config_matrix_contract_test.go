@@ -2,6 +2,8 @@ package cli_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,13 +22,13 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/doctor"
 	"github.com/mitchell-abbott/maldrek/v3/internal/findings"
-	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
 	"github.com/mitchell-abbott/maldrek/v3/internal/nits"
 	"github.com/mitchell-abbott/maldrek/v3/internal/skills"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepprep"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func cmAmpleDisk(_ string) (float64, error) {
@@ -44,11 +46,7 @@ func cmInitGitRepo(t *testing.T, repo, defaultBranch string, commit bool) {
 
 func cmGitHeadSHA(t *testing.T, repo string) string {
 	t.Helper()
-	res, err := gitutil.RunGit(context.Background(), repo, "rev-parse", "HEAD")
-	if err != nil {
-		t.Fatalf("git rev-parse HEAD: %v (%s)", err, res.Stderr)
-	}
-	return strings.TrimSpace(res.Stdout)
+	return testutil.HeadOIDPureFS(t, repo)
 }
 
 func cmFindCheck(t *testing.T, list []checks.CheckResult, name string) checks.CheckResult {
@@ -91,20 +89,33 @@ func cmAssertOnBaseBranchFailsSweep(t *testing.T, ctx context.Context, repo, hom
 
 func cmSetupAuditToggleRepo(t *testing.T, ctx context.Context, repo, label string, enabled bool, initialDBPy string, commitChanges bool) {
 	t.Helper()
-	if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
-		Profile:               omcStrPtr("standard"),
-		Harnesses:             []string{"claude"},
-		SecurityAudit:         omcBoolPtr(enabled),
-		PerformanceAudit:      omcBoolPtr(enabled),
-		RequireTestsDocParity: omcBoolPtr(false),
-		MinFreeDiskGB:         omcFloatPtr(0.0),
-	}); err != nil {
-		t.Fatalf("InitRepo(%s) failed: %v", label, err)
-	}
-	writeFixtureFile(t, repo, "src/auth.py", "def verify(token: str) -> bool:\n    return bool(token)\n")
-	writeFixtureFile(t, repo, "src/db_query.py", initialDBPy)
-	cmInitGitRepo(t, repo, "main", true)
-	runGitFixture(t, repo, "checkout", "-b", "feat/"+label)
+	sum := sha256.Sum256([]byte(initialDBPy))
+	cacheKey := fmt.Sprintf("cm-audit-toggle-%t-%s", enabled, hex.EncodeToString(sum[:8]))
+	testutil.CloneSeededGitRepo(t, repo, cacheKey, "main", func(t testing.TB, tpl string) {
+		if _, err := installer.InitRepo(ctx, tpl, installer.InitOptions{
+			Profile:               omcStrPtr("standard"),
+			Harnesses:             []string{"claude"},
+			SecurityAudit:         omcBoolPtr(enabled),
+			PerformanceAudit:      omcBoolPtr(enabled),
+			RequireTestsDocParity: omcBoolPtr(false),
+			MinFreeDiskGB:         omcFloatPtr(0.0),
+		}); err != nil {
+			t.Fatalf("InitRepo(%s) failed: %v", label, err)
+		}
+		srcDir := filepath.Join(tpl, "src")
+		if err := os.MkdirAll(srcDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(srcDir, "auth.py"), []byte("def verify(token: str) -> bool:\n    return bool(token)\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(srcDir, "db_query.py"), []byte(initialDBPy), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		testutil.RunGit(t, tpl, "add", "-A")
+		testutil.RunGit(t, tpl, "commit", "-m", "initial commit")
+	})
+	testutil.SetBranchPureFS(t, repo, "feat/"+label)
 	writeFixtureFile(t, repo, "src/auth.py", "def verify(token: str, secret: str) -> bool:\n    return token == secret\n")
 	writeFixtureFile(t, repo, "src/db_query.py", "def load_rows(ids):\n    out = []\n    for i in ids:\n        out.append(cursor.execute('SELECT * FROM items WHERE id=?', (i,)))\n    return out\n")
 	if commitChanges {
@@ -136,7 +147,7 @@ func cmSeedBranchFindingAndNit(
 	t.Helper()
 	writeFixtureFile(t, repo, "src/app.py", initialApp)
 	cmInitGitRepo(t, repo, "main", true)
-	runGitFixture(t, repo, "checkout", "-b", branch)
+	testutil.SetBranchPureFS(t, repo, branch)
 	if _, err := findings.RecordFinding(ctx, repo, findings.RecordOptions{
 		FindingID: findingID,
 		Status:    "Open",
@@ -261,7 +272,7 @@ func TestConfigMatrixStandardProfileAbsentTestsDocSkipsFiguresWarn(t *testing.T)
 	}
 	writeFixtureFile(t, stdRepo, "src/app.py", "def run() -> int:\n    return 1\n")
 	cmInitGitRepo(t, stdRepo, "main", true)
-	runGitFixture(t, stdRepo, "checkout", "-b", "feat/std-check")
+	testutil.SetBranchPureFS(t, stdRepo, "feat/std-check")
 	writeFixtureFile(t, stdRepo, "src/app.py", "def run() -> int:\n    return 2\n")
 	runGitFixture(t, stdRepo, "add", "-A")
 	runGitFixture(t, stdRepo, "commit", "-m", "feature edit")
@@ -596,7 +607,7 @@ func TestConfigMatrixGlobalModeDoesNotLeakProjectExemptOrProtectedFiles(t *testi
 			resolved.Config.Mode, resolved.Config.Bar.ProtectedFiles, resolved.Config.Bar.ExemptReviewFiles)
 	}
 
-	runGitFixture(t, repo, "checkout", "-b", "feat/third-party")
+	testutil.SetBranchPureFS(t, repo, "feat/third-party")
 	writeFixtureFile(t, repo, "docs/findings.md", "# Audit notes\nUpdated.\n")
 	pep701Source := "def bad() -> str:\n    return f\"{'a' + '\\n'}\"\n"
 	writeFixtureFile(t, repo, "docs/nits/helper.py", pep701Source)
@@ -692,7 +703,7 @@ func TestConfigMatrixDeliveryFailsClosedExcludedCleanupAndRemoteBaseRefs(t *test
 	}
 	writeFixtureFile(t, repo, "src/app.py", "x = 1\n")
 	cmInitGitRepo(t, repo, "main", true)
-	runGitFixture(t, repo, "checkout", "-b", "feat/work")
+	testutil.SetBranchPureFS(t, repo, "feat/work")
 	writeFixtureFile(t, repo, "src/app.py", "x = 2\n")
 	runGitFixture(t, repo, "add", "-A")
 	runGitFixture(t, repo, "commit", "-m", "work commit")
@@ -899,7 +910,7 @@ exempt_review_files = ["docs/findings.md", "docs/nits", "generated/notes.md"]
 		writeFixtureFile(t, barRepo, "src/code.py", "X = 1\n")
 		writeFixtureFile(t, barRepo, "docs/tests.md", "# Tests\n\n### tests/test_x.py\n- `test_x`: expects 999\n")
 		cmInitGitRepo(t, barRepo, "main", true)
-		runGitFixture(t, barRepo, "checkout", "-b", "feat/bar-matrix")
+		testutil.SetBranchPureFS(t, barRepo, "feat/bar-matrix")
 		writeFixtureFile(t, barRepo, "policy/lock.txt", "v2\n")
 		writeFixtureFile(t, barRepo, "generated/notes.md", "auto v2\n")
 		writeFixtureFile(t, barRepo, "src/code.py", "X = 2\n")
@@ -1127,7 +1138,7 @@ require_tests_doc_parity = false
 	}
 	writeFixtureFile(t, gitRepo, "src/app.py", "V = 1\n")
 	cmInitGitRepo(t, gitRepo, "develop", true)
-	runGitFixture(t, gitRepo, "checkout", "-b", "feat/git-matrix")
+	testutil.SetBranchPureFS(t, gitRepo, "feat/git-matrix")
 	writeFixtureFile(t, gitRepo, "src/app.py", "V = 2\n")
 	runGitFixture(t, gitRepo, "add", "-A")
 	runGitFixture(t, gitRepo, "commit", "-m", "work on develop")
@@ -1263,7 +1274,7 @@ command = ["go", "version"]
 	writeFixtureFile(t, testsRepo, "spec/test_ignored_reader.py", "from pathlib import Path\ndef test_reads():\n    assert Path('README.md').read_text()\n")
 	writeFixtureFile(t, testsRepo, "specs/tests.md", "# Tests\n\n### spec/test_good.py\n\n- `test_ok`: Checks addition.\n")
 	cmInitGitRepo(t, testsRepo, "main", true)
-	runGitFixture(t, testsRepo, "checkout", "-b", "feat/tests-matrix")
+	testutil.SetBranchPureFS(t, testsRepo, "feat/tests-matrix")
 	writeFixtureFile(t, testsRepo, "spec/test_good.py", "def test_ok():\n    assert 2 + 2 == 4\n")
 	runGitFixture(t, testsRepo, "add", "-A")
 	runGitFixture(t, testsRepo, "commit", "-m", "update spec")
@@ -1455,7 +1466,7 @@ release_audit_mode = "off"
 	globalRepo := filepath.Join(tmpDir, "uc_global_repo")
 	writeFixtureFile(t, globalRepo, "src/auth.py", "def verify(tok):\n    return bool(tok)\n")
 	cmInitGitRepo(t, globalRepo, "main", true)
-	runGitFixture(t, globalRepo, "checkout", "-b", "feat/global-audit")
+	testutil.SetBranchPureFS(t, globalRepo, "feat/global-audit")
 	writeFixtureFile(t, globalRepo, "src/auth.py", "def verify(tok, key):\n    return tok == key\n")
 	runGitFixture(t, globalRepo, "add", "-A")
 	runGitFixture(t, globalRepo, "commit", "-m", "edit auth")
@@ -1650,7 +1661,7 @@ release_audit_mode = "off"
 		gRepo := filepath.Join(tmpDir, "wave4b_global_audit_paths_repo")
 		writeFixtureFile(t, gRepo, "custom/perf/hot.txt", "v1\n")
 		cmInitGitRepo(t, gRepo, "main", true)
-		runGitFixture(t, gRepo, "checkout", "-b", "feat/global-custom-audit-paths")
+		testutil.SetBranchPureFS(t, gRepo, "feat/global-custom-audit-paths")
 		writeFixtureFile(t, gRepo, "custom/perf/hot.txt", "v2\n")
 		runGitFixture(t, gRepo, "add", "-A")
 		runGitFixture(t, gRepo, "commit", "-m", "touch custom perf path")
@@ -1759,7 +1770,7 @@ func TestConfigMatrixStage7ListAndPreCommitCommands(t *testing.T) {
 			}
 			writeFixtureFile(t, pRepo, "src/app.py", "def run() -> int:\n    return 1\n")
 			cmInitGitRepo(t, pRepo, "main", true)
-			runGitFixture(t, pRepo, "checkout", "-b", "feat/stage7-"+prof)
+			testutil.SetBranchPureFS(t, pRepo, "feat/stage7-"+prof)
 			writeFixtureFile(t, pRepo, "src/app.py", "def run() -> int:\n    return 2\n")
 
 			// findings list honors profile max_followups_before_checkin.
@@ -1935,7 +1946,7 @@ min_free_disk_gb = 0.0
 		}
 		writeFixtureFile(t, projDis, "src/app.py", "Z = 1\n")
 		cmInitGitRepo(t, projDis, "main", true)
-		runGitFixture(t, projDis, "checkout", "-b", "feat/dis-docs")
+		testutil.SetBranchPureFS(t, projDis, "feat/dis-docs")
 		writeFixtureFile(t, projDis, "src/app.py", "Z = 2\n")
 
 		disF := cmRunJSONMap(t, "disabled findings list", "findings", "list", projDis, "--home", home, "--json")
@@ -1979,7 +1990,7 @@ min_free_disk_gb = 0.0
 		globalChatRepo := filepath.Join(tmpDir, "stage7_global_chat_repo")
 		writeFixtureFile(t, globalChatRepo, "src/app.py", "G = 1\n")
 		cmInitGitRepo(t, globalChatRepo, "main", true)
-		runGitFixture(t, globalChatRepo, "checkout", "-b", "feat/global-chat")
+		testutil.SetBranchPureFS(t, globalChatRepo, "feat/global-chat")
 		writeFixtureFile(t, globalChatRepo, "src/app.py", "G = 2\n")
 
 		gcf := cmRunJSONMap(t, "global chat findings list", "findings", "list", globalChatRepo, "--home", chatHome, "--json")
@@ -2118,7 +2129,7 @@ max_followups_before_checkin = %d
 			writeFixtureFile(t, fuRepo, "src/app.py", "F = 1\n")
 			writeFixtureFile(t, fuRepo, "docs/findings.md", twoFollowupsLedger)
 			cmInitGitRepo(t, fuRepo, "main", true)
-			runGitFixture(t, fuRepo, "checkout", "-b", "feat/followup-boundary")
+			testutil.SetBranchPureFS(t, fuRepo, "feat/followup-boundary")
 			writeFixtureFile(t, fuRepo, "src/app.py", "F = 2\n")
 
 			code, flOut, flErr := runCLI(t, nil, "findings", "list", fuRepo, "--home", home, "--json")
@@ -2460,7 +2471,7 @@ func TestStage4TailoredRoutingSweepPrepAndDoctorConfigMatrix(t *testing.T) {
 		writeFixtureFile(t, gRepo, ".maldrek/specialists/backend/SKILL.md", "broken poisoned repo skill")
 		writeFixtureFile(t, gRepo, "main.go", "package main\nfunc main() {}\n")
 		cmInitGitRepo(t, gRepo, "main", true)
-		runGitFixture(t, gRepo, "checkout", "-b", "feat/global")
+		testutil.SetBranchPureFS(t, gRepo, "feat/global")
 		writeFixtureFile(t, gRepo, "main.go", "package main\nfunc main() { println(1) }\n")
 		runGitFixture(t, gRepo, "add", "main.go")
 		runGitFixture(t, gRepo, "commit", "-m", "update main")
@@ -2710,7 +2721,7 @@ func TestStage4TailoredRoutingSweepPrepAndDoctorConfigMatrix(t *testing.T) {
 				skillRel := tc.repoDir + "/backend/SKILL.md"
 				writeFixtureFile(t, repoDir, skillRel, makeSkill(fp.MaldrekVersion, fp.StackManifestHash, fp.RulesHash, baseGenAt, false))
 				cmInitGitRepo(t, repoDir, "main", true)
-				runGitFixture(t, repoDir, "checkout", "-b", "feat/spec-"+tc.profile)
+				testutil.SetBranchPureFS(t, repoDir, "feat/spec-"+tc.profile)
 
 				// Violating frontmatter-only generated_at bump -> exit 1 in both JSON & human table output
 				writeFixtureFile(t, repoDir, skillRel, makeSkill(fp.MaldrekVersion, fp.StackManifestHash, fp.RulesHash, updatedGenAt, false))
@@ -2771,7 +2782,7 @@ func TestStage4TailoredRoutingSweepPrepAndDoctorConfigMatrix(t *testing.T) {
 			}
 			writeFixtureFile(t, cRepo, ".maldrek/specialists/backend/SKILL.md", makeSkill("1.2.1", strings.Repeat("a", 64), strings.Repeat("b", 64), baseGenAt, false))
 			cmInitGitRepo(t, cRepo, "main", true)
-			runGitFixture(t, cRepo, "checkout", "-b", "feat/cache")
+			testutil.SetBranchPureFS(t, cRepo, "feat/cache")
 			writeFixtureFile(t, cRepo, ".maldrek/specialists/backend/SKILL.md", makeSkill("1.2.2", strings.Repeat("a", 64), strings.Repeat("b", 64), updatedGenAt, false))
 
 			code, out, errOut := runCLI(t, nil, "check-bar", cRepo, "--home", home, "--no-prescreens", "--json")
@@ -2798,7 +2809,7 @@ func TestStage4TailoredRoutingSweepPrepAndDoctorConfigMatrix(t *testing.T) {
 			gRepo := filepath.Join(tmpDir, "spec_gen_global")
 			writeFixtureFile(t, gRepo, ".maldrek/specialists/backend/SKILL.md", makeSkill("1.2.1", strings.Repeat("a", 64), strings.Repeat("b", 64), baseGenAt, false))
 			cmInitGitRepo(t, gRepo, "main", true)
-			runGitFixture(t, gRepo, "checkout", "-b", "feat/global")
+			testutil.SetBranchPureFS(t, gRepo, "feat/global")
 			writeFixtureFile(t, gRepo, ".maldrek/specialists/backend/SKILL.md", makeSkill("1.2.2", strings.Repeat("a", 64), strings.Repeat("b", 64), updatedGenAt, false))
 
 			code, out, errOut := runCLI(t, nil, "check-bar", gRepo, "--home", home, "--no-prescreens", "--json")
@@ -2856,7 +2867,7 @@ func TestStage4TailoredRoutingSweepPrepAndDoctorConfigMatrix(t *testing.T) {
 					writeFixtureFile(t, repoDir, ".maldrek/specialists/backend/SKILL.md",
 						makeSkill(fp.MaldrekVersion, fp.StackManifestHash, fp.RulesHash, staleTTLGenAt, false))
 					cmInitGitRepo(t, repoDir, "main", true)
-					runGitFixture(t, repoDir, "checkout", "-b", "feat/fresh-intent-"+profile)
+					testutil.SetBranchPureFS(t, repoDir, "feat/fresh-intent-"+profile)
 
 					// stale_ttl (>30d) + untouched intent -> exit 0
 					okCode, okOut, okErr := runCLI(t, nil, "check-bar", repoDir, "--home", home, "--no-prescreens", "--json")
@@ -3385,7 +3396,7 @@ func ComputeTierCharge(costs []int, rebate int, levyPct int) int {
 	}
 	writeFixtureFile(t, repo, "pkg/calc/base.go", origCode)
 	cmInitGitRepo(t, repo, "main", true)
-	runGitFixture(t, repo, "checkout", "-b", "feat/dedup")
+	testutil.SetBranchPureFS(t, repo, "feat/dedup")
 	writeFixtureFile(t, repo, "pkg/billing/clone.go", cloneCode)
 	runGitFixture(t, repo, "add", "-A")
 	runGitFixture(t, repo, "commit", "-m", "add renamed clone")
@@ -3552,7 +3563,7 @@ func TestConfigMatrixSweepPrepSimplifyProfilesAndExcludedMode(t *testing.T) {
 		t.Fatalf("SyncRepo failed: err=%v rep=%+v", err, repSync)
 	}
 	cmInitGitRepo(t, repo, "main", true)
-	runGitFixture(t, repo, "checkout", "-b", "feat/simplify-profiles")
+	testutil.SetBranchPureFS(t, repo, "feat/simplify-profiles")
 	writeFixtureFile(t, repo, "src/core.go", "package core\nfunc keepRed(x int) bool {\n\tif x > 1 {\n\t\treturn true\n\t}\n\treturn false\n}\n")
 	runGitFixture(t, repo, "add", "-A")
 	runGitFixture(t, repo, "commit", "-m", "update core")
@@ -3735,7 +3746,7 @@ func TestConfigMatrixSweepPrepSimplifyProfilesAndExcludedMode(t *testing.T) {
 			t.Fatal(err)
 		}
 		cmInitGitRepo(t, cleanRepo, "main", true)
-		runGitFixture(t, cleanRepo, "checkout", "-b", "feat/clean-diff")
+		testutil.SetBranchPureFS(t, cleanRepo, "feat/clean-diff")
 		writeFixtureFile(t, cleanRepo, "src/clean.go", "package clean\n\nfunc Add(a, b int) int {\n\treturn a + b + 1\n}\n")
 		runGitFixture(t, cleanRepo, "add", "-A")
 		runGitFixture(t, cleanRepo, "commit", "-m", "clean change")
@@ -3771,7 +3782,7 @@ func TestConfigMatrixSweepPrepSimplifyProfilesAndExcludedMode(t *testing.T) {
 		globalRepo := filepath.Join(tmpDir, "simplify_global_repo")
 		writeFixtureFile(t, globalRepo, "src/core.go", "package core\nfunc keepRed(x int) bool {\n\tif x > 0 {\n\t\treturn true\n\t}\n\treturn false\n}\n")
 		cmInitGitRepo(t, globalRepo, "main", true)
-		runGitFixture(t, globalRepo, "checkout", "-b", "feat/global-simplify")
+		testutil.SetBranchPureFS(t, globalRepo, "feat/global-simplify")
 		writeFixtureFile(t, globalRepo, "src/core.go", "package core\nfunc keepRed(x int) bool {\n\tif x > 1 {\n\t\treturn true\n\t}\n\treturn false\n}\n")
 		runGitFixture(t, globalRepo, "add", "-A")
 		runGitFixture(t, globalRepo, "commit", "-m", "update core")
@@ -3889,7 +3900,7 @@ func TestConfigMatrixTeamDirModeContract(t *testing.T) {
 	writeFixtureFile(t, repo, "src/app.py", "def value() -> int:\n    return 1\n")
 
 	cmInitGitRepo(t, repo, "main", true)
-	runGitFixture(t, repo, "checkout", "-b", "feat/team-dir-mode")
+	testutil.SetBranchPureFS(t, repo, "feat/team-dir-mode")
 	writeFixtureFile(t, repo, "src/app.py", "def value() -> int:\n    return 2\n")
 	runGitFixture(t, repo, "add", "-A")
 	runGitFixture(t, repo, "commit", "-m", "update app code")
@@ -4105,7 +4116,7 @@ func TestConfigMatrixBlockedNewGlobs(t *testing.T) {
 		t.Fatalf("SyncRepo failed: err=%v rep=%+v", err, repSync)
 	}
 	cmInitGitRepo(t, repo, "main", true)
-	runGitFixture(t, repo, "checkout", "-b", "feat/hard-blocker-matrix")
+	testutil.SetBranchPureFS(t, repo, "feat/hard-blocker-matrix")
 
 	// Add a blocked new file (matching internal/*lex*/**),
 	// plus add negated legacy/allowed.go (must NOT trigger blocked_new_globs).
@@ -4268,7 +4279,7 @@ func TestConfigMatrixBlockedNewGlobs(t *testing.T) {
 		globalRepo := filepath.Join(tmpDir, "global_blocked_repo")
 		writeFixtureFile(t, globalRepo, "legacy/file.go", "package legacy\n\nfunc Old() int { return 1 }\n")
 		cmInitGitRepo(t, globalRepo, "main", true)
-		runGitFixture(t, globalRepo, "checkout", "-b", "feat/global-blocked")
+		testutil.SetBranchPureFS(t, globalRepo, "feat/global-blocked")
 		writeFixtureFile(t, globalRepo, "internal/mylexer/lex.go", "package mylexer\n")
 		runGitFixture(t, globalRepo, "add", "-A")
 		runGitFixture(t, globalRepo, "commit", "-m", "global change")
@@ -4385,7 +4396,7 @@ func TestConfigMatrixFindingsHygieneClearedActiveAndPrePush(t *testing.T) {
 			writeFixtureFile(t, repo, "docs/findings.md", "# Findings\n")
 			cmInitGitRepo(t, repo, "main", true)
 			branch := "feat/hygiene-" + tc.profile
-			runGitFixture(t, repo, "checkout", "-b", branch)
+			testutil.SetBranchPureFS(t, repo, branch)
 			writeFixtureFile(t, repo, "src/app.py", "def add(a, b):\n    return a + b + 1\n")
 			runGitFixture(t, repo, "add", "src/app.py")
 			runGitFixture(t, repo, "commit", "-m", "code edit")
@@ -4481,7 +4492,7 @@ func TestConfigMatrixFindingsHygieneClearedActiveAndPrePush(t *testing.T) {
 		writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
 		cmInitGitRepo(t, repo, "main", true)
 		branch := "feat/per-branch-hygiene"
-		runGitFixture(t, repo, "checkout", "-b", branch)
+		testutil.SetBranchPureFS(t, repo, branch)
 		writeFixtureFile(t, repo, "src/app.py", "X = 2\n")
 		runGitFixture(t, repo, "add", "src/app.py")
 		runGitFixture(t, repo, "commit", "-m", "change code")
@@ -4534,7 +4545,7 @@ func TestConfigMatrixFindingsHygieneClearedActiveAndPrePush(t *testing.T) {
 		writeFixtureFile(t, extRepo, "src/app.py", "Y = 1\n")
 		cmInitGitRepo(t, extRepo, "main", true)
 		branch := "feat/global-ext-hygiene"
-		runGitFixture(t, extRepo, "checkout", "-b", branch)
+		testutil.SetBranchPureFS(t, extRepo, branch)
 		writeFixtureFile(t, extRepo, "src/app.py", "Y = 2\n")
 		runGitFixture(t, extRepo, "add", "src/app.py")
 		runGitFixture(t, extRepo, "commit", "-m", "global change")
@@ -4710,7 +4721,7 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 				writeFixtureFile(t, sRepo, config.ConfigFilename, fmt.Sprintf("[maldrek]\nprofile = %q\n\n[maldrek.git]\ndefault_branch = \"main\"\n\n[maldrek.hygiene]\nmin_free_disk_gb = 0.0\n", prof))
 				writeFixtureFile(t, sRepo, "pkg/a.go", "package pkg\nfunc A() int { return 1 }\n")
 				cmInitGitRepo(t, sRepo, "main", true)
-				runGitFixture(t, sRepo, "checkout", "-b", "feat/sib-"+prof)
+				testutil.SetBranchPureFS(t, sRepo, "feat/sib-"+prof)
 				writeFixtureFile(t, sRepo, "pkg/a.go", "package pkg\nfunc A() int { return 2 }\n")
 				runGitFixture(t, sRepo, "add", "pkg/a.go")
 				runGitFixture(t, sRepo, "commit", "-m", "change a")
@@ -4844,7 +4855,7 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 		writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
 		writeFixtureFile(t, repo, "docs/findings.md", "# Findings\n")
 		cmInitGitRepo(t, repo, "main", true)
-		runGitFixture(t, repo, "checkout", "-b", branch)
+		testutil.SetBranchPureFS(t, repo, branch)
 		return repo
 	}
 
@@ -5526,7 +5537,7 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 			writeFixtureFile(t, rDir, "docs/intent.md", "# Intent\n")
 			writeFixtureFile(t, rDir, "docs/findings.md", "# Findings\n")
 			cmInitGitRepo(t, rDir, "main", true)
-			runGitFixture(t, rDir, "checkout", "-b", "feat/nc-"+tc.name)
+			testutil.SetBranchPureFS(t, rDir, "feat/nc-"+tc.name)
 			writeFixtureFile(t, rDir, "src/app.py", "def run() -> int:\n    return 2\n")
 			writeFixtureFile(t, rDir, "docs/findings.md", strings.Join([]string{
 				"## Active Branch Steps & Kept Findings",
@@ -6029,7 +6040,7 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 			writeFixtureFile(t, rDir, "pkg/dup.go", "package dup\n")
 			writeFixtureFile(t, rDir, "docs/intent.md", "# Intent\n")
 			cmInitGitRepo(t, rDir, "main", true)
-			runGitFixture(t, rDir, "checkout", "-b", "feat/simp-"+tc.name)
+			testutil.SetBranchPureFS(t, rDir, "feat/simp-"+tc.name)
 			writeFixtureFile(t, rDir, "pkg/dup.go", dupSrc)
 			runGitFixture(t, rDir, "add", "pkg/dup.go")
 			runGitFixture(t, rDir, "commit", "-m", "add duplicated code")
@@ -6074,7 +6085,7 @@ func TestConfigSovereigntyStrictProfileRelaxationContract(t *testing.T) {
 			writeFixtureFile(t, rDir, "docs/intent.md", "# Intent\n")
 			writeFixtureFile(t, rDir, "CHANGELOG.md", "# Changelog\n")
 			cmInitGitRepo(t, rDir, "main", true)
-			runGitFixture(t, rDir, "checkout", "-b", "feat/ba-"+tc.name)
+			testutil.SetBranchPureFS(t, rDir, "feat/ba-"+tc.name)
 			writeFixtureFile(t, rDir, "internal/auth/db.py", "def q(ids, token):\n    out = []\n    for i in ids:\n        out.append(cursor.execute('SELECT * FROM u WHERE id=?', (i,)))\n    return out\n")
 			writeFixtureFile(t, rDir, "CHANGELOG.md", "# Changelog\n\n## Unreleased\n- feat: change\n")
 			writeFixtureFile(t, rDir, "scripts/deploy.sh", "#!/bin/sh\necho deploy\n")
@@ -6402,7 +6413,7 @@ func TestConfigMatrixRealCasesOnlyFindings(t *testing.T) {
 				"# Findings\n\n## Active Branch Steps & Kept Findings\n\n| ID | Status | Summary |\n| --- | --- | --- |\n| `F-1` | Open | Uncited row |\n",
 			)
 			cmInitGitRepo(t, repo, "main", true)
-			runGitFixture(t, repo, "checkout", "-b", "feat/cm-rco")
+			testutil.SetBranchPureFS(t, repo, "feat/cm-rco")
 
 			rep, err := findings.CheckFindingsHygiene(ctx, repo, findings.HygieneOptions{
 				BaseRef: "main",
@@ -6437,7 +6448,7 @@ func TestConfigMatrixRealCasesOnlyFindings(t *testing.T) {
 			}
 			writeFixtureFile(t, repo, "app.go", "package app\n")
 			cmInitGitRepo(t, repo, "main", true)
-			runGitFixture(t, repo, "checkout", "-b", "feat/g-"+sm)
+			testutil.SetBranchPureFS(t, repo, "feat/g-"+sm)
 
 			if _, err := findings.RecordFinding(ctx, repo, findings.RecordOptions{
 				FindingID: "G-1",

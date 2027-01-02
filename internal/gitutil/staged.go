@@ -2,19 +2,156 @@ package gitutil
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
 )
 
 const (
 	windowsGitCmdBudgetBytes = 15 * 1024
 	unixGitCmdBudgetBytes    = 128 * 1024
+	maxGitConfigReadBytes    = 256 * 1024
 )
 
+var gitConfigEnvOverrides = []string{
+	"GIT_DIR",
+	"GIT_WORK_TREE",
+	"GIT_COMMON_DIR",
+	"GIT_CEILING_DIRECTORIES",
+	"GIT_CONFIG",
+	"GIT_CONFIG_GLOBAL",
+	"GIT_CONFIG_SYSTEM",
+	"GIT_CONFIG_PARAMETERS",
+	"GIT_CONFIG_COUNT",
+	"GIT_CONFIG_NOSYSTEM",
+}
+
+func hasGitConfigEnvOverride() bool {
+	for _, key := range gitConfigEnvOverrides {
+		if os.Getenv(key) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasUnescapedTrailingBackslash(s string) bool {
+	count := 0
+	for i := len(s) - 1; i >= 0 && s[i] == '\\'; i-- {
+		count++
+	}
+	return count%2 == 1
+}
+
+func stripGitConfigComment(s string) string {
+	if idx := strings.IndexAny(s, "#;"); idx >= 0 {
+		return s[:idx]
+	}
+	return s
+}
+
+// parseCoreIgnorecasePureFS performs a flat single-pass line scan of a git
+// config file to extract [core] ignorecase without invoking git. It returns
+// definitive=false when encountering line continuations, [include]/[includeIf]/
+// [extensions] sections, malformed headers, quoted/escaped values, or
+// unrecognized boolean literals so callers fall back to git config.
+func parseCoreIgnorecasePureFS(content string) (val bool, definitive bool) {
+	inCore := false
+	for _, rawLine := range strings.Split(content, "\n") {
+		line := strings.TrimSuffix(rawLine, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || trimmed[0] == '#' || trimmed[0] == ';' {
+			continue
+		}
+		if hasUnescapedTrailingBackslash(trimmed) {
+			return false, false
+		}
+		if trimmed[0] == '[' {
+			lower := strings.ToLower(trimmed)
+			closeIdx := strings.IndexByte(trimmed, ']')
+			if closeIdx < 0 {
+				return false, false
+			}
+			after := strings.TrimSpace(trimmed[closeIdx+1:])
+			if after != "" && after[0] != '#' && after[0] != ';' {
+				return false, false
+			}
+			sec := strings.ToLower(strings.TrimSpace(trimmed[1:closeIdx]))
+			if strings.HasPrefix(lower, "[include]") ||
+				strings.HasPrefix(lower, "[include ") ||
+				strings.HasPrefix(lower, "[includeif") ||
+				strings.HasPrefix(lower, "[extensions]") ||
+				sec == "include" ||
+				strings.HasPrefix(sec, "include ") ||
+				strings.HasPrefix(sec, "include\t") ||
+				strings.HasPrefix(sec, "includeif") ||
+				sec == "extensions" {
+				return false, false
+			}
+			inCore = sec == "core"
+			continue
+		}
+		if !inCore {
+			continue
+		}
+		key, rawVal, hasEq := strings.Cut(trimmed, "=")
+		if !hasEq {
+			bareKey := strings.ToLower(strings.TrimSpace(stripGitConfigComment(trimmed)))
+			if bareKey == "ignorecase" {
+				val = true
+				definitive = true
+			}
+			continue
+		}
+		if strings.ToLower(strings.TrimSpace(key)) != "ignorecase" {
+			continue
+		}
+		if strings.ContainsAny(rawVal, "\"\\") {
+			return false, false
+		}
+		switch strings.ToLower(strings.TrimSpace(stripGitConfigComment(rawVal))) {
+		case "true", "yes", "on", "1":
+			val = true
+			definitive = true
+		case "false", "no", "off", "0":
+			val = false
+			definitive = true
+		default:
+			return false, false
+		}
+	}
+	return val, definitive
+}
+
 // IsGitIgnorecase reports whether git's core.ignorecase is enabled in
-// gitToplevel, falling back to runtime.GOOS == "windows" when unset or
-// unreadable.
+// gitToplevel, using a bounded pure-FS config scan when safe and falling back
+// to `git config --bool --get core.ignorecase` (and runtime.GOOS == "windows"
+// when unset or unreadable).
 func IsGitIgnorecase(ctx context.Context, gitToplevel string) bool {
+	if !hasGitConfigEnvOverride() {
+		ctrl := ResolveGitControlDirsPureFS(gitToplevel)
+		cfgDir := ctrl.GitCommonDir
+		if cfgDir == "" {
+			cfgDir = ctrl.GitDir
+		}
+		hasWorktreeCfg := false
+		if ctrl.GitCommonDir != "" && ctrl.GitDir != "" {
+			if _, err := os.Lstat(filepath.Join(ctrl.GitDir, "config.worktree")); err == nil {
+				hasWorktreeCfg = true
+			}
+		}
+		if cfgDir != "" && !hasWorktreeCfg {
+			if content, err := fsutil.ReadRegularUTF8Bounded(filepath.Join(cfgDir, "config"), maxGitConfigReadBytes); err == nil {
+				if val, definitive := parseCoreIgnorecasePureFS(content); definitive {
+					return val
+				}
+			}
+		}
+	}
+
 	res, err := RunGit(ctx, gitToplevel, "config", "--bool", "--get", "core.ignorecase")
 	if err != nil {
 		return runtime.GOOS == "windows"

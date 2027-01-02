@@ -564,22 +564,182 @@ func lookupPackedRef(gitRoot *os.Root, refName string) (string, bool, error) {
 	return "", false, nil
 }
 
+func resolveTestGitDirsPureFS(t testing.TB, repoDir string) (gitDir, commonDir string) {
+	t.Helper()
+	dotGit := filepath.Join(repoDir, ".git")
+	info, err := os.Stat(dotGit)
+	if err != nil {
+		t.Fatalf("resolveTestGitDirsPureFS stat %s: %v", dotGit, err)
+	}
+	if info.IsDir() {
+		return dotGit, dotGit
+	}
+	if !info.Mode().IsRegular() {
+		t.Fatalf("resolveTestGitDirsPureFS: unsupported .git mode %v in %s", info.Mode(), repoDir)
+	}
+
+	repoRoot, err := os.OpenRoot(repoDir)
+	if err != nil {
+		t.Fatalf("resolveTestGitDirsPureFS open repo root %s: %v", repoDir, err)
+	}
+	rawGitFile, readErr := readRootFileBounded(repoRoot, ".git", maxTemplateFileBytes)
+	_ = repoRoot.Close()
+	if readErr != nil {
+		t.Fatalf("resolveTestGitDirsPureFS read .git file in %s: %v", repoDir, readErr)
+	}
+	line, _, _ := strings.Cut(string(rawGitFile), "\n")
+	line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+	if len(line) < 7 || !strings.EqualFold(line[:7], "gitdir:") {
+		t.Fatalf("resolveTestGitDirsPureFS: invalid .git pointer %q in %s", line, repoDir)
+	}
+	target := strings.TrimSpace(line[7:])
+	if target == "" {
+		t.Fatalf("resolveTestGitDirsPureFS: empty gitdir target in %s", repoDir)
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(repoDir, target)
+	}
+	gitDir = filepath.Clean(target)
+	commonDir = gitDir
+
+	gitRoot, err := os.OpenRoot(gitDir)
+	if err != nil {
+		t.Fatalf("resolveTestGitDirsPureFS open gitDir %s: %v", gitDir, err)
+	}
+	rawCommon, cErr := readRootFileBounded(gitRoot, "commondir", maxTemplateFileBytes)
+	_ = gitRoot.Close()
+	if cErr == nil {
+		cLine, _, _ := strings.Cut(string(rawCommon), "\n")
+		cTarget := strings.TrimSpace(strings.TrimSuffix(cLine, "\r"))
+		if cTarget != "" {
+			if !filepath.IsAbs(cTarget) {
+				cTarget = filepath.Join(gitDir, cTarget)
+			}
+			commonDir = filepath.Clean(cTarget)
+		}
+	} else if !errors.Is(cErr, os.ErrNotExist) {
+		t.Fatalf("resolveTestGitDirsPureFS read commondir in %s: %v", gitDir, cErr)
+	}
+	return gitDir, commonDir
+}
+
+func validatePureFSRefName(refName string) error {
+	if refName == "" {
+		return errors.New("ref name must not be empty")
+	}
+	if strings.HasPrefix(refName, "-") || strings.HasPrefix(refName, "/") || strings.HasSuffix(refName, "/") {
+		return errors.New("invalid ref name prefix or suffix")
+	}
+	if strings.Contains(refName, "..") || strings.Contains(refName, "\\") {
+		return errors.New("invalid ref name sequence")
+	}
+	for _, r := range refName {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return errors.New("invalid whitespace or control character in ref name")
+		}
+	}
+	return nil
+}
+
+// HeadOIDPureFS resolves HEAD to its full hex commit OID using pure
+// filesystem inspection (zero git subprocess spawns). Supports loose refs,
+// packed refs, detached HEAD, and linked worktrees.
+func HeadOIDPureFS(t testing.TB, repoDir string) string {
+	t.Helper()
+	gitDir, commonDir := resolveTestGitDirsPureFS(t, repoDir)
+
+	gitRoot, err := os.OpenRoot(gitDir)
+	if err != nil {
+		t.Fatalf("HeadOIDPureFS open git root %s: %v", gitDir, err)
+	}
+	defer gitRoot.Close()
+
+	commonRoot := gitRoot
+	if commonDir != gitDir {
+		commonRoot, err = os.OpenRoot(commonDir)
+		if err != nil {
+			t.Fatalf("HeadOIDPureFS open common git root %s: %v", commonDir, err)
+		}
+		defer commonRoot.Close()
+	}
+
+	if _, err := commonRoot.Stat("reftable"); err == nil {
+		t.Fatalf("HeadOIDPureFS: reftable backend is not supported")
+	}
+
+	headBytes, err := readRootFileBounded(gitRoot, "HEAD", maxTemplateFileBytes)
+	if err != nil {
+		t.Fatalf("HeadOIDPureFS read HEAD: %v", err)
+	}
+	headLine, _, _ := strings.Cut(string(headBytes), "\n")
+	head := strings.TrimSpace(strings.TrimSuffix(headLine, "\r"))
+
+	if isHexCommitOID(head) {
+		return head
+	}
+	if len(head) >= 4 && strings.EqualFold(head[:4], "ref:") {
+		refName := strings.TrimSpace(head[4:])
+		if err := validatePureFSRefName(refName); err != nil {
+			t.Fatalf("HeadOIDPureFS invalid ref %q: %v", refName, err)
+		}
+		if gitRoot != commonRoot {
+			if refBytes, rErr := readRootFileBounded(gitRoot, refName, maxTemplateFileBytes); rErr == nil {
+				cand := strings.TrimSpace(string(refBytes))
+				if isHexCommitOID(cand) {
+					return cand
+				}
+			} else if !errors.Is(rErr, os.ErrNotExist) {
+				t.Fatalf("HeadOIDPureFS read worktree ref %s: %v", refName, rErr)
+			}
+		}
+		if refBytes, rErr := readRootFileBounded(commonRoot, refName, maxTemplateFileBytes); rErr == nil {
+			cand := strings.TrimSpace(string(refBytes))
+			if isHexCommitOID(cand) {
+				return cand
+			}
+			t.Fatalf("HeadOIDPureFS malformed ref %s: %q", refName, cand)
+		} else if !errors.Is(rErr, os.ErrNotExist) {
+			t.Fatalf("HeadOIDPureFS read ref %s: %v", refName, rErr)
+		}
+		packedOID, found, pErr := lookupPackedRef(commonRoot, refName)
+		if pErr != nil {
+			t.Fatalf("HeadOIDPureFS read packed-refs: %v", pErr)
+		}
+		if found {
+			return packedOID
+		}
+		t.Fatalf("HeadOIDPureFS: unborn or missing ref %q", refName)
+	}
+	t.Fatalf("HeadOIDPureFS: unsupported HEAD format %q", head)
+	return ""
+}
+
 // SetBranchPureFS switches repoDir to branch using pure filesystem updates to
-// .git/HEAD and .git/refs/heads/<branch> (zero git subprocess spawns). Works
-// for unborn repos, loose refs, packed-refs, and detached HEAD.
+// HEAD and refs/heads/<branch> (zero git subprocess spawns). Works for unborn
+// repos, loose refs, packed-refs, detached HEAD, and linked worktrees.
 func SetBranchPureFS(t testing.TB, repoDir, branch string) {
 	t.Helper()
 	if err := validatePureFSBranchName(branch); err != nil {
 		t.Fatalf("SetBranchPureFS: %v", err)
 	}
 
-	gitRoot, err := os.OpenRoot(filepath.Join(repoDir, ".git"))
+	gitDir, commonDir := resolveTestGitDirsPureFS(t, repoDir)
+	gitRoot, err := os.OpenRoot(gitDir)
 	if err != nil {
-		t.Fatalf("SetBranchPureFS open .git root: %v", err)
+		t.Fatalf("SetBranchPureFS open git root %s: %v", gitDir, err)
 	}
 	defer gitRoot.Close()
 
-	if _, err := gitRoot.Stat("reftable"); err == nil {
+	commonRoot := gitRoot
+	if commonDir != gitDir {
+		commonRoot, err = os.OpenRoot(commonDir)
+		if err != nil {
+			t.Fatalf("SetBranchPureFS open common git root %s: %v", commonDir, err)
+		}
+		defer commonRoot.Close()
+	}
+
+	if _, err := commonRoot.Stat("reftable"); err == nil {
 		t.Fatalf("SetBranchPureFS: reftable backend is not supported")
 	}
 
@@ -597,7 +757,7 @@ func SetBranchPureFS(t testing.TB, repoDir, branch string) {
 		}
 		curRef := "refs/heads/" + curBranch
 		oid := ""
-		if curBytes, err := readRootFileBounded(gitRoot, curRef, maxTemplateFileBytes); err == nil {
+		if curBytes, err := readRootFileBounded(commonRoot, curRef, maxTemplateFileBytes); err == nil {
 			cand := strings.TrimSpace(string(curBytes))
 			if isHexCommitOID(cand) {
 				oid = cand
@@ -606,7 +766,7 @@ func SetBranchPureFS(t testing.TB, repoDir, branch string) {
 			t.Fatalf("SetBranchPureFS read %s: %v", curRef, err)
 		}
 		if oid == "" {
-			packedOID, found, err := lookupPackedRef(gitRoot, curRef)
+			packedOID, found, err := lookupPackedRef(commonRoot, curRef)
 			if err != nil {
 				t.Fatalf("SetBranchPureFS read packed-refs: %v", err)
 			}
@@ -615,10 +775,10 @@ func SetBranchPureFS(t testing.TB, repoDir, branch string) {
 			}
 		}
 		if oid != "" {
-			if err := mkdirAllInRoot(gitRoot, path.Dir(targetRef), 0o755); err != nil {
+			if err := mkdirAllInRoot(commonRoot, path.Dir(targetRef), 0o755); err != nil {
 				t.Fatalf("SetBranchPureFS mkdir %s: %v", path.Dir(targetRef), err)
 			}
-			if err := writeRootFile(gitRoot, targetRef, []byte(oid+"\n"), 0o644); err != nil {
+			if err := writeRootFile(commonRoot, targetRef, []byte(oid+"\n"), 0o644); err != nil {
 				t.Fatalf("SetBranchPureFS write %s: %v", targetRef, err)
 			}
 		}
@@ -629,10 +789,10 @@ func SetBranchPureFS(t testing.TB, repoDir, branch string) {
 	}
 
 	if isHexCommitOID(head) {
-		if err := mkdirAllInRoot(gitRoot, path.Dir(targetRef), 0o755); err != nil {
+		if err := mkdirAllInRoot(commonRoot, path.Dir(targetRef), 0o755); err != nil {
 			t.Fatalf("SetBranchPureFS mkdir %s: %v", path.Dir(targetRef), err)
 		}
-		if err := writeRootFile(gitRoot, targetRef, []byte(head+"\n"), 0o644); err != nil {
+		if err := writeRootFile(commonRoot, targetRef, []byte(head+"\n"), 0o644); err != nil {
 			t.Fatalf("SetBranchPureFS write %s: %v", targetRef, err)
 		}
 		if err := writeRootFile(gitRoot, "HEAD", []byte("ref: "+targetRef+"\n"), 0o644); err != nil {

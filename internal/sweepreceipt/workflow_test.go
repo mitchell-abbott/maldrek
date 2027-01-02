@@ -239,7 +239,7 @@ func TestWorkflowFullLifecycleAndAllDefenses(t *testing.T) {
 	mustWorkflowErrorCode(t, err, ErrCodeWorkflowTransitionDenied)
 
 	// Triage findings -> S7A -> Defense #2 blocks S7A -> S4 when architect_required or boundary reason.
-	head := runGit(t, repo, "rev-parse", "HEAD")
+	head := testutil.HeadOIDPureFS(t, repo)
 	treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
 	if err != nil {
 		t.Fatalf("ComputeNonExemptTreeHash: %v", err)
@@ -523,7 +523,7 @@ func TestWorkflowEdgeCasesModeExcludedDetachedAndJSONRedaction(t *testing.T) {
 	}
 
 	// Detached HEAD returns ErrCodeWorkflowDetachedHead.
-	head := runGit(t, repo, "rev-parse", "HEAD")
+	head := testutil.HeadOIDPureFS(t, repo)
 	runGit(t, repo, "checkout", "--detach", head)
 	_, err = InitBranchWorkflow(ctx, repo, InitWorkflowOptions{
 		WorkflowOptions: WorkflowOptions{HomeDir: home, Config: cfg},
@@ -575,7 +575,7 @@ func TestConfigDrivenModelOverrideSovereignty(t *testing.T) {
 	writeTestFile(t, filepath.Join(repo, "src", "sec.go"), "package src\nfunc S() int { return 1 }\n")
 	runGit(t, repo, "add", ".")
 	runGit(t, repo, "commit", "-m", "add sec")
-	head := runGit(t, repo, "rev-parse", "HEAD")
+	head := testutil.HeadOIDPureFS(t, repo)
 	treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
 	if err != nil {
 		t.Fatalf("ComputeNonExemptTreeHash: %v", err)
@@ -703,7 +703,7 @@ func TestWorkflowTaskResetPlanConfirmLockingAndPreResolvedGit(t *testing.T) {
 	}
 
 	// Initialize real workflow on feat/r2; verify D4 seeded LastSpecRevision=2.
-	runGit(t, repo, "switch", "-c", "feat/r2")
+	testutil.SetBranchPureFS(t, repo, "feat/r2")
 	r2Opts := baseOpts
 	r2Opts.Branch = "feat/r2"
 	initRes, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{
@@ -805,7 +805,7 @@ func TestWorkflowTaskResetPlanConfirmLockingAndPreResolvedGit(t *testing.T) {
 	writeTestFile(t, filepath.Join(repo, "src", "k3.go"), "package src\nfunc K3() int { return 1 }\n")
 	runGit(t, repo, "add", ".")
 	runGit(t, repo, "commit", "-m", "feat: k3")
-	head := runGit(t, repo, "rev-parse", "HEAD")
+	head := testutil.HeadOIDPureFS(t, repo)
 	treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -1030,7 +1030,7 @@ func TestWorkflowTriageArchitectTriggersAndTransitionGuards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head := runGit(t, repo, "rev-parse", "HEAD")
+	head := testutil.HeadOIDPureFS(t, repo)
 	treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, d3Cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -1162,6 +1162,7 @@ func TestWorkflowSweepCleanTriageTriggersAndBaseRefValidation(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("R2K1_MarkWorkflowSweptCleanStrictS7OnlyNoOp", func(t *testing.T) {
+		t.Parallel()
 		phases := []string{
 			WorkflowPhaseS4,
 			WorkflowPhaseS7A,
@@ -1183,7 +1184,7 @@ func TestWorkflowSweepCleanTriageTriggersAndBaseRefValidation(t *testing.T) {
 				writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package src\nfunc A() int { return 1 }\n")
 				runGit(t, repo, "add", ".")
 				runGit(t, repo, "commit", "-m", "feat: app")
-				head := runGit(t, repo, "rev-parse", "HEAD")
+				head := testutil.HeadOIDPureFS(t, repo)
 				treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
 				if err != nil {
 					t.Fatal(err)
@@ -1282,6 +1283,7 @@ func TestWorkflowSweepCleanTriageTriggersAndBaseRefValidation(t *testing.T) {
 	})
 
 	t.Run("R2K1_MarkWorkflowTriageFindingsReevaluatesInS7A", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "strict", "single-agent")
 		cfg.Specialists.ArchitectHandoff = "auto"
 		cfg.Workflow.TriageArchitectTrigger = "auto"
@@ -1295,7 +1297,7 @@ func TestWorkflowSweepCleanTriageTriggersAndBaseRefValidation(t *testing.T) {
 		writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package src\nfunc A() int { return 1 }\n")
 		runGit(t, repo, "add", ".")
 		runGit(t, repo, "commit", "-m", "feat: app")
-		head := runGit(t, repo, "rev-parse", "HEAD")
+		head := testutil.HeadOIDPureFS(t, repo)
 		treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -1353,6 +1355,7 @@ func TestWorkflowSweepCleanTriageTriggersAndBaseRefValidation(t *testing.T) {
 	})
 
 	t.Run("R2K2_AdvanceBranchWorkflowS7AEvaluatesDeterministicTriggers", func(t *testing.T) {
+		t.Parallel()
 		cases := []struct {
 			name             string
 			trigMode         string
@@ -1472,7 +1475,7 @@ func TestWorkflowSweepCleanTriageTriggersAndBaseRefValidation(t *testing.T) {
 				writeTestFile(t, filepath.Join(repo, "src", "app.go"), "package src\nfunc A() int { return 1 }\n")
 				runGit(t, repo, "add", ".")
 				runGit(t, repo, "commit", "-m", "feat: k2")
-				head := runGit(t, repo, "rev-parse", "HEAD")
+				head := testutil.HeadOIDPureFS(t, repo)
 				treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
 				if err != nil {
 					t.Fatal(err)
@@ -1514,6 +1517,7 @@ func TestWorkflowSweepCleanTriageTriggersAndBaseRefValidation(t *testing.T) {
 	})
 
 	t.Run("R2K3_ValidateWorkflowBaseRefAndFailClosedLiveGit", func(t *testing.T) {
+		t.Parallel()
 		badRefs := []struct {
 			base     string
 			branch   string
@@ -1651,6 +1655,7 @@ func TestWorkflowSweepCleanTriageTriggersAndBaseRefValidation(t *testing.T) {
 	})
 
 	t.Run("R3K1_ValidateWorkflowBaseRefStaticAndLiveGit", func(t *testing.T) {
+		t.Parallel()
 		badStatic := []struct {
 			name     string
 			base     string
@@ -1773,7 +1778,7 @@ func TestWorkflowTargetBranchBaseRefTaskAndReceiptHardening(t *testing.T) {
 		}
 
 		// Create branch ref; now base mismatch fails closed.
-		runGit(t, repo, "switch", "-c", "feat/r6")
+		testutil.SetBranchPureFS(t, repo, "feat/r6")
 		badBaseOpts := opts
 		badBaseOpts.BaseRef = "release/next"
 		_, err = ReadBranchWorkflow(ctx, repo, badBaseOpts, false)
@@ -1865,11 +1870,11 @@ func TestWorkflowCrossBranchBindingAndDeliveryHeadRef(t *testing.T) {
 	cfg.Workflow.IndependentTriage = false
 
 	// Create branch B with its own distinct commit/tree, then switch HEAD to branch A.
-	runGit(t, repo, "switch", "-c", "feat/branch-b")
+	testutil.SetBranchPureFS(t, repo, "feat/branch-b")
 	writeTestFile(t, filepath.Join(repo, "b.go"), "package b\nfunc B() int { return 1 }\n")
 	runGit(t, repo, "add", "b.go")
 	runGit(t, repo, "commit", "-m", "feat: branch b")
-	headB := runGit(t, repo, "rev-parse", "HEAD")
+	headB := testutil.HeadOIDPureFS(t, repo)
 	treeB, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", headB, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -1964,7 +1969,7 @@ func TestWorkflowTaskSlotPhaseBindingRunningGuardAndPostLoopReset(t *testing.T) 
 	cfg.Workflow.SweepGate = "off"
 	cfg.Workflow.IndependentTriage = false
 
-	runGit(t, repo, "switch", "-c", "feat/task-guards")
+	testutil.SetBranchPureFS(t, repo, "feat/task-guards")
 	opts := WorkflowOptions{Branch: "feat/task-guards", BaseRef: "main", HomeDir: home, Config: cfg}
 	if _, err := InitBranchWorkflow(ctx, repo, InitWorkflowOptions{
 		WorkflowOptions: opts,
@@ -2082,7 +2087,7 @@ func TestWorkflowTaskSlotPhaseBindingRunningGuardAndPostLoopReset(t *testing.T) 
 
 func TestWorkflowBaseRefAndSweepMarksFailClosedOnFatalGitError(t *testing.T) {
 	repo, home, cfg := initTestRepo(t, "strict", "subagents")
-	runGit(t, repo, "switch", "-c", "feat/fatal-git")
+	testutil.SetBranchPureFS(t, repo, "feat/fatal-git")
 
 	// Missing git in PATH must fail closed in MarkWorkflowSweptClean and MarkWorkflowTriageFindings
 	// when branch is empty and resolveWorkflowBranch hits fatal git error.
@@ -2241,16 +2246,16 @@ func TestReadBranchWorkflowRejectsMismatchedOrEmptyBasePreResolvedLiveGit(t *tes
 		now = now.Add(time.Second)
 		return now
 	}
-	mainHead := runGit(t, repo, "rev-parse", "HEAD")
-	runGit(t, repo, "checkout", "-b", "release/next")
+	mainHead := testutil.HeadOIDPureFS(t, repo)
+	testutil.SetBranchPureFS(t, repo, "release/next")
 	writeTestFile(t, filepath.Join(repo, "rel.go"), "package rel\nfunc Base() int { return 1 }\n")
 	runGit(t, repo, "add", "rel.go")
 	runGit(t, repo, "commit", "-m", "release base")
-	runGit(t, repo, "checkout", "-b", "feat/rolling")
+	testutil.SetBranchPureFS(t, repo, "feat/rolling")
 	writeTestFile(t, filepath.Join(repo, "feat.go"), "package rel\nfunc Feat() int { return 2 }\n")
 	runGit(t, repo, "add", "feat.go")
 	runGit(t, repo, "commit", "-m", "feat commit")
-	featHead := runGit(t, repo, "rev-parse", "HEAD")
+	featHead := testutil.HeadOIDPureFS(t, repo)
 	relTree, _, err := ComputeNonExemptTreeHash(ctx, repo, "release/next", featHead, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -2322,11 +2327,12 @@ func TestZeroChangeExitWorkflowProgressionAndMarkWorkflowSweptClean(t *testing.T
 	resolveFor := func(home string) config.ResolveOptions { return config.ResolveOptions{HomeDir: home} }
 
 	t.Run("s6_zero_change_exit_with_in_loop_routes_s8_and_resets_stale", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "strict", "single-agent")
 		now := time.Now().UTC().Add(time.Minute)
 		nowFn := func() time.Time { now = now.Add(time.Second); return now }
 		opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg, Now: nowFn}
-		head := runGit(t, repo, "rev-parse", "HEAD")
+		head := testutil.HeadOIDPureFS(t, repo)
 		treeHash, zeroExit, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
 		if err != nil || !zeroExit {
 			t.Fatalf("expected zeroChangeExit=true, got %v err=%v", zeroExit, err)
@@ -2388,11 +2394,12 @@ func TestZeroChangeExitWorkflowProgressionAndMarkWorkflowSweptClean(t *testing.T
 	})
 
 	t.Run("s6_zero_change_exit_with_post_loop_routes_s9", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "strict", "single-agent")
 		now := time.Now().UTC().Add(time.Minute)
 		nowFn := func() time.Time { now = now.Add(time.Second); return now }
 		opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg, Now: nowFn}
-		head := runGit(t, repo, "rev-parse", "HEAD")
+		head := testutil.HeadOIDPureFS(t, repo)
 		treeHash, zeroExit, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
 		if err != nil || !zeroExit {
 			t.Fatalf("expected zeroChangeExit=true, got %v err=%v", zeroExit, err)
@@ -2426,11 +2433,12 @@ func TestZeroChangeExitWorkflowProgressionAndMarkWorkflowSweptClean(t *testing.T
 	})
 
 	t.Run("s7_zero_change_exit_preserves_bound_flag_without_drift", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "strict", "single-agent")
 		now := time.Now().UTC().Add(time.Minute)
 		nowFn := func() time.Time { now = now.Add(time.Second); return now }
 		opts := WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg, Now: nowFn}
-		head := runGit(t, repo, "rev-parse", "HEAD")
+		head := testutil.HeadOIDPureFS(t, repo)
 		treeHash, zeroExit, err := ComputeNonExemptTreeHash(ctx, repo, "main", head, cfg)
 		if err != nil || !zeroExit {
 			t.Fatalf("expected zeroChangeExit=true, got %v err=%v", zeroExit, err)
@@ -2467,6 +2475,7 @@ func TestZeroChangeExitWorkflowProgressionAndMarkWorkflowSweptClean(t *testing.T
 	})
 
 	t.Run("advance_s6_to_s9_zero_change_exit_and_sweep_gate_off", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct {
 			name        string
 			sweepGate   string
@@ -2531,6 +2540,7 @@ func TestZeroChangeExitWorkflowProgressionAndMarkWorkflowSweptClean(t *testing.T
 	})
 
 	t.Run("advance_s6_to_s9_rejections", func(t *testing.T) {
+		t.Parallel()
 		// (1) Non-exempt diff with sweep_gate != off rejected.
 		repo, home, cfg := initTestRepo(t, "strict", "single-agent")
 		now := time.Now().UTC().Add(time.Minute)
@@ -2585,6 +2595,7 @@ func TestZeroChangeExitWorkflowProgressionAndMarkWorkflowSweptClean(t *testing.T
 	})
 
 	t.Run("advance_s6_to_s8_zero_change_exit", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg := initTestRepo(t, "strict", "single-agent")
 		now := time.Now().UTC().Add(time.Minute)
 		nowFn := func() time.Time { now = now.Add(time.Second); return now }
@@ -2862,7 +2873,7 @@ func TestWorkflowAutomaticSyncNoOpWhenStateMachineOff(t *testing.T) {
 	offCfg := *cfg
 	offCfg.Workflow.StateMachine = "off"
 	writeTestFile(t, filepath.Join(repo, config.LocalConfigFilename), "[maldrek.workflow]\nstate_machine = \"off\"\n")
-	headSHA := runGit(t, repo, "rev-parse", "HEAD")
+	headSHA := testutil.HeadOIDPureFS(t, repo)
 
 	for _, tc := range []struct {
 		name string
@@ -2923,7 +2934,7 @@ func TestRecordWorkflowTaskS8UnfrozenSpawnFreshness(t *testing.T) {
 		writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc Run() int { return 1 }\n")
 		runGit(t, repo, "add", "app.go")
 		runGit(t, repo, "commit", "-m", "feat: s8")
-		headSHA := runGit(t, repo, "rev-parse", "HEAD")
+		headSHA := testutil.HeadOIDPureFS(t, repo)
 		var err error
 		treeHash, _, err = ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
 		if err != nil {
@@ -3149,7 +3160,7 @@ func TestWorkflowLifecycleDriftTaskAndHintRegressions(t *testing.T) {
 		writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc Run() int { return 1 }\n")
 		runGit(t, repo, "add", "app.go")
 		runGit(t, repo, "commit", "-m", "feat: m5-1")
-		headSHA := runGit(t, repo, "rev-parse", "HEAD")
+		headSHA := testutil.HeadOIDPureFS(t, repo)
 		treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -3386,7 +3397,7 @@ func TestWorkflowLifecycleDriftTaskAndHintRegressions(t *testing.T) {
 		writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc Run() int { return 1 }\n")
 		runGit(t, repo, "add", "app.go")
 		runGit(t, repo, "commit", "-m", "feat: m5-5")
-		headSHA := runGit(t, repo, "rev-parse", "HEAD")
+		headSHA := testutil.HeadOIDPureFS(t, repo)
 		newTree, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -3442,7 +3453,7 @@ func TestWorkflowLifecycleDriftTaskAndHintRegressions(t *testing.T) {
 		writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc Run() int { return 1 }\n")
 		runGit(t, repo, "add", "app.go")
 		runGit(t, repo, "commit", "-m", "feat: m5-6")
-		headSHA := runGit(t, repo, "rev-parse", "HEAD")
+		headSHA := testutil.HeadOIDPureFS(t, repo)
 		treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -3560,7 +3571,7 @@ func TestReadBranchWorkflowPersistsExemptBoundHeadSHARefresh(t *testing.T) {
 	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc Run() int { return 1 }\n")
 	runGit(t, repo, "add", "app.go")
 	runGit(t, repo, "commit", "-m", "feat: initial")
-	initialHEAD := runGit(t, repo, "rev-parse", "HEAD")
+	initialHEAD := testutil.HeadOIDPureFS(t, repo)
 	treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", initialHEAD, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -3604,7 +3615,7 @@ func TestReadBranchWorkflowPersistsExemptBoundHeadSHARefresh(t *testing.T) {
 	writeTestFile(t, filepath.Join(repo, "docs", "findings.md"), "# Findings\n\nExempt update.\n")
 	runGit(t, repo, "add", "docs/findings.md")
 	runGit(t, repo, "commit", "-m", "docs: exempt findings update")
-	exemptHEAD := runGit(t, repo, "rev-parse", "HEAD")
+	exemptHEAD := testutil.HeadOIDPureFS(t, repo)
 	if exemptHEAD == initialHEAD {
 		t.Fatalf("expected exempt commit to advance HEAD beyond %s", initialHEAD)
 	}
@@ -3666,7 +3677,7 @@ func TestAdvanceBranchWorkflowPreResolvedGitReuse(t *testing.T) {
 	cfg.Workflow.SweepGate = "enforce"
 	cfg.Workflow.IndependentTriage = false
 
-	runGit(t, repo, "switch", "-c", "feat/preresolved-reuse")
+	testutil.SetBranchPureFS(t, repo, "feat/preresolved-reuse")
 	writeTestFile(t, filepath.Join(repo, "app.go"), "package app\nfunc V() int { return 1 }\n")
 	runGit(t, repo, "add", "app.go")
 	runGit(t, repo, "commit", "-m", "feat: initial")
@@ -3777,7 +3788,7 @@ func TestWorkflowDeliveryCleanupSummaryAndHooks(t *testing.T) {
 		writeTestFile(t, filepath.Join(repo, "src", "clean.go"), "package src\nfunc C() int { return 1 }\n")
 		runGit(t, repo, "add", ".")
 		runGit(t, repo, "commit", "-m", "feat: clean")
-		headSHA := runGit(t, repo, "rev-parse", "HEAD")
+		headSHA := testutil.HeadOIDPureFS(t, repo)
 		treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -3827,6 +3838,7 @@ func TestWorkflowDeliveryCleanupSummaryAndHooks(t *testing.T) {
 	}
 
 	t.Run("dry_run_skips_cleaner", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg, _, _ := setupDeliverable(t, true)
 		called := false
 		res, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{
@@ -3847,6 +3859,7 @@ func TestWorkflowDeliveryCleanupSummaryAndHooks(t *testing.T) {
 	})
 
 	t.Run("no_clean_flag_skips_cleaner", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg, _, _ := setupDeliverable(t, true)
 		called := false
 		res, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{
@@ -3868,6 +3881,7 @@ func TestWorkflowDeliveryCleanupSummaryAndHooks(t *testing.T) {
 	})
 
 	t.Run("config_disabled_skips_cleaner", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg, _, _ := setupDeliverable(t, false)
 		called := false
 		res, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{
@@ -3888,6 +3902,7 @@ func TestWorkflowDeliveryCleanupSummaryAndHooks(t *testing.T) {
 	})
 
 	t.Run("cleaner_error_does_not_fail_delivery_and_redacts_secrets", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg, _, _ := setupDeliverable(t, true)
 		fakeTok := "ghp_" + "123456789012345678901234567890123456"
 		res, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{
@@ -3914,6 +3929,7 @@ func TestWorkflowDeliveryCleanupSummaryAndHooks(t *testing.T) {
 	})
 
 	t.Run("cleaner_success_populates_summary", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg, _, _ := setupDeliverable(t, true)
 		res, err := AdvanceBranchWorkflow(ctx, repo, AdvanceWorkflowOptions{
 			WorkflowOptions: WorkflowOptions{BaseRef: "main", HomeDir: home, Config: cfg},
@@ -3941,6 +3957,7 @@ func TestWorkflowDeliveryCleanupSummaryAndHooks(t *testing.T) {
 	}
 
 	t.Run("delivery_cleaner_concurrent_lock_survives_return", func(t *testing.T) {
+		t.Parallel()
 		repo, home, cfg, _, _ := setupDeliverable(t, true)
 		stateDir, err := config.ExternalStateDir(repo, config.ResolveOptions{HomeDir: home})
 		if err != nil {
@@ -3972,7 +3989,9 @@ func TestWorkflowDeliveryCleanupSummaryAndHooks(t *testing.T) {
 	})
 
 	t.Run("delivery_cleaner_receives_canonical_store_repo", func(t *testing.T) {
+		t.Parallel()
 		t.Run("global_mode_subdir_receives_git_root", func(t *testing.T) {
+			t.Parallel()
 			repo, home, cfg := initTestRepo(t, "strict", "subagents")
 			cfg.Mode = config.ModeGlobal
 			cfg.Hygiene.AutoCleanOnDelivery = true
@@ -3987,7 +4006,7 @@ func TestWorkflowDeliveryCleanupSummaryAndHooks(t *testing.T) {
 			writeTestFile(t, filepath.Join(repo, "src", "global.go"), "package src\nfunc G() int { return 1 }\n")
 			runGit(t, repo, "add", ".")
 			runGit(t, repo, "commit", "-m", "feat: global subdir")
-			headSHA := runGit(t, repo, "rev-parse", "HEAD")
+			headSHA := testutil.HeadOIDPureFS(t, repo)
 			treeHash, _, err := ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
 			if err != nil {
 				t.Fatal(err)
@@ -4043,6 +4062,7 @@ func TestWorkflowDeliveryCleanupSummaryAndHooks(t *testing.T) {
 		})
 
 		t.Run("project_mode_monorepo_subproject_receives_subproject_root", func(t *testing.T) {
+			t.Parallel()
 			repo, home, cfg := initTestRepo(t, "strict", "subagents")
 			cfg.Mode = config.ModeProject
 			cfg.Hygiene.AutoCleanOnDelivery = true
@@ -4055,7 +4075,7 @@ func TestWorkflowDeliveryCleanupSummaryAndHooks(t *testing.T) {
 			writeTestFile(t, filepath.Join(apiDir, "app.go"), "package api\nfunc A() int { return 1 }\n")
 			runGit(t, repo, "add", ".")
 			runGit(t, repo, "commit", "-m", "feat: api subproject")
-			headSHA := runGit(t, repo, "rev-parse", "HEAD")
+			headSHA := testutil.HeadOIDPureFS(t, repo)
 			treeHash, _, err := ComputeNonExemptTreeHash(ctx, apiDir, "main", headSHA, cfg)
 			if err != nil {
 				t.Fatal(err)

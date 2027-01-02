@@ -217,17 +217,30 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 		return nil, &SweepPrepError{Msg: serr.Error(), Err: serr}
 	}
 
-	headRes, headErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-	headSHA := strings.TrimSpace(headRes.Stdout)
-	if headErr != nil || headSHA == "" {
-		return nil, &SweepPrepError{Msg: "HEAD has no commits yet", Err: headErr}
+	var (
+		headSHA     string
+		baseSHA     string
+		batchedBase bool
+	)
+	if effectiveBase != "" {
+		if oids, ok, batchErr := gitutil.BatchResolveRefs(ctx, gitToplevel, "HEAD", effectiveBase); batchErr == nil && ok && len(oids) == 2 && oidHexRE.MatchString(oids[0]) && oidHexRE.MatchString(oids[1]) {
+			headSHA = oids[0]
+			baseSHA = oids[1]
+			batchedBase = true
+		}
 	}
-	if !oidHexRE.MatchString(headSHA) {
-		return nil, &SweepPrepError{Msg: fmt.Sprintf("unexpected HEAD commit OID: %s", checkbar.PythonReprString(headSHA))}
+	if headSHA == "" {
+		headRes, headErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+		headSHA = strings.TrimSpace(headRes.Stdout)
+		if headErr != nil || headSHA == "" {
+			return nil, &SweepPrepError{Msg: "HEAD has no commits yet", Err: headErr}
+		}
+		if !oidHexRE.MatchString(headSHA) {
+			return nil, &SweepPrepError{Msg: fmt.Sprintf("unexpected HEAD commit OID: %s", checkbar.PythonReprString(headSHA))}
+		}
 	}
 
-	baseSHA := ""
-	if effectiveBase != "" {
+	if !batchedBase && effectiveBase != "" {
 		bRes, bErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
 		if bErr != nil && (ctx.Err() != nil || bRes.ExitCode < 0 || errors.Is(bErr, exec.ErrNotFound) || errors.Is(bErr, gitutil.ErrOutputTooLarge)) {
 			return nil, &SweepPrepError{
@@ -243,18 +256,16 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 		}
 	}
 
-	branchRes, branchErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--abbrev-ref", "HEAD")
-	if branchErr != nil && (ctx.Err() != nil || branchRes.ExitCode < 0 || errors.Is(branchErr, exec.ErrNotFound) || errors.Is(branchErr, gitutil.ErrOutputTooLarge)) {
-		return nil, &SweepPrepError{
-			Msg: fmt.Sprintf("unable to determine current branch: %s", gitutil.FormatGitErrDetail(branchErr, branchRes.Stderr)),
-			Err: branchErr,
-		}
-	}
 	branch := "HEAD"
-	if branchErr == nil {
-		if b := strings.TrimSpace(branchRes.Stdout); b != "" {
-			branch = b
+	if b, branchErr := gitutil.CurrentBranch(ctx, gitToplevel); branchErr != nil {
+		if ctx.Err() != nil || errors.Is(branchErr, exec.ErrNotFound) || errors.Is(branchErr, gitutil.ErrOutputTooLarge) {
+			return nil, &SweepPrepError{
+				Msg: fmt.Sprintf("unable to determine current branch: %s", prescreens.RedactSecretsInText(branchErr.Error())),
+				Err: branchErr,
+			}
 		}
+	} else if trimmed := strings.TrimSpace(b); trimmed != "" {
+		branch = trimmed
 	}
 
 	statusOut, statusErr := gitutil.RunPorcelainStatusZ(ctx, gitToplevel, scope, "")

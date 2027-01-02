@@ -232,3 +232,35 @@ func ListLinkedWorktreesPureFS(repoRoot string) ([]LinkedWorktreeEntry, error) {
 	}
 	return results, nil
 }
+
+// ResolveCurrentBranchPureFS resolves the enclosing git root and symbolic
+// branch name from HEAD using pure filesystem inspection (zero subprocesses).
+// It works on committed and unborn named branches and returns (gitRoot, "") on
+// detached HEAD, non-branch refs, reftable repos, or invalid branch names.
+func ResolveCurrentBranchPureFS(repoRoot string) (gitRoot, branch string) {
+	ctrl := ResolveGitControlDirsPureFS(repoRoot)
+	if ctrl.GitRoot == "" || ctrl.GitDir == "" {
+		return "", ""
+	}
+	refBase := ctrl.GitCommonDir
+	if refBase == "" {
+		refBase = ctrl.GitDir
+	}
+	if _, err := os.Lstat(filepath.Join(refBase, "reftable")); err == nil {
+		return ctrl.GitRoot, ""
+	}
+	line, ok := ReadBoundedGitPointerLine(ctrl.GitDir, "HEAD")
+	if !ok {
+		return ctrl.GitRoot, ""
+	}
+	if len(line) >= 4 && strings.EqualFold(line[:4], "ref:") {
+		target := strings.TrimSpace(line[4:])
+		if branchName, hasPrefix := strings.CutPrefix(target, "refs/heads/"); hasPrefix {
+			branchName = strings.TrimSpace(branchName)
+			if branchName != "" && branchName != ".invalid" && ValidateGitRef(branchName) == nil {
+				return ctrl.GitRoot, branchName
+			}
+		}
+	}
+	return ctrl.GitRoot, ""
+}

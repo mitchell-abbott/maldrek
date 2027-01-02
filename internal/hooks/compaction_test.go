@@ -19,6 +19,7 @@ import (
 	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/prescreens"
 	"github.com/mitchell-abbott/maldrek/v3/internal/sweepreceipt"
+	"github.com/mitchell-abbott/maldrek/v3/internal/testutil"
 )
 
 func writeJSONLLines(t *testing.T, path string, lines []map[string]any) {
@@ -1808,7 +1809,7 @@ func TestCompactionCoordinatorAutoHydratePreservesExplicitFields(t *testing.T) {
 		"\n[maldrek.specialists]\narchitect_handoff = \"auto\"\n"
 	repo, home, env := initTestGitRepo(t, strictTOML)
 	branch := "feat/v3-hydrate"
-	runTestGit(t, repo, "checkout", "-b", branch)
+	testutil.SetBranchPureFS(t, repo, branch)
 
 	localTOML := strings.Join([]string{
 		"[maldrek.specialists.tier_map.antigravity]",
@@ -2087,7 +2088,7 @@ func TestCompactionPreInvocationDynamicTurnEvolutionAndZeroWriteFastPath(t *test
 	ctx := context.Background()
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
 	branch := "feat/v3-turn-evolution"
-	runTestGit(t, repo, "checkout", "-b", branch)
+	testutil.SetBranchPureFS(t, repo, branch)
 	now := time.Date(2026, 12, 29, 5, 10, 0, 0, time.UTC)
 
 	nonCompactPath := filepath.Join(t.TempDir(), "turn-evo.jsonl")
@@ -2227,7 +2228,7 @@ func TestCompactionAdhocSendMessageCoordinatorAndSubagentReanchor(t *testing.T) 
 	ctx := context.Background()
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
 	branch := "feat/v3-adhoc-msg"
-	runTestGit(t, repo, "checkout", "-b", branch)
+	testutil.SetBranchPureFS(t, repo, branch)
 	now := time.Date(2026, 12, 29, 5, 20, 0, 0, time.UTC)
 
 	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
@@ -2503,7 +2504,7 @@ func TestCompactionObservedLanesDedupEffortAndCap(t *testing.T) {
 	ctx := context.Background()
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
 	branch := "feat/v3-lanes"
-	runTestGit(t, repo, "checkout", "-b", branch)
+	testutil.SetBranchPureFS(t, repo, branch)
 	now := time.Date(2026, 12, 29, 5, 30, 0, 0, time.UTC)
 
 	writeTestFile(t, filepath.Join(repo, ".maldrek", "specialists", "backend", "SKILL.md"), makeTailoredSkillFixture("backend"), 0o644)
@@ -2645,7 +2646,7 @@ func TestCompactionCoordinatorMultiSessionHandoffAndSessionIDFallback(t *testing
 	ctx := context.Background()
 	branch := "feat/i83-r2-k1-handoff"
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-	runTestGit(t, repo, "checkout", "-b", branch)
+	testutil.SetBranchPureFS(t, repo, branch)
 	now := time.Date(2026, 12, 29, 5, 30, 0, 0, time.UTC)
 
 	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
@@ -3108,7 +3109,7 @@ func TestCompactionReadRegularDirEntryAndSinglePrune(t *testing.T) {
 	// 2. matchSubagentLedgerByPrompt skips symlinked subagent-*.json and matches regular sibling.
 	branch := "feat/i83-r2-k4-prune"
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-	runTestGit(t, repo, "checkout", "-b", branch)
+	testutil.SetBranchPureFS(t, repo, branch)
 	now := time.Date(2026, 12, 29, 5, 45, 0, 0, time.UTC)
 	storeDir, err := resolveCompactionStoreDir(repo, config.ResolveOptions{HomeDir: home, Env: env})
 	if err != nil {
@@ -3190,7 +3191,7 @@ func TestCompactionNonLeadAntigravityLeadIsolationAndSessionStart(t *testing.T) 
 	ctx := context.Background()
 	branch := "feat/i83-r3-k1-nonlead-isolation"
 	repo, home, baseEnv := initTestGitRepo(t, minimalProjectTOML)
-	runTestGit(t, repo, "checkout", "-b", branch)
+	testutil.SetBranchPureFS(t, repo, branch)
 	now := time.Date(2026, 12, 29, 7, 20, 0, 0, time.UTC)
 
 	cloneEnv := func(extra map[string]string) map[string]string {
@@ -3402,7 +3403,7 @@ func TestAntigravityUnsetEnvSessionStartPreservesConversationID(t *testing.T) {
 	ctx := context.Background()
 	branch := "feat/i83-r4-k1-unset-sessionstart"
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-	runTestGit(t, repo, "checkout", "-b", branch)
+	testutil.SetBranchPureFS(t, repo, branch)
 	now := time.Date(2026, 12, 29, 15, 0, 0, 0, time.UTC)
 
 	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
@@ -3528,7 +3529,7 @@ func TestPersistAllowedSubagentLedgersUnverifiedCallerKeepsEmptyConversationID(t
 	ctx := context.Background()
 	branch := "feat/i83-r4-k1-unverified-spawn"
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-	runTestGit(t, repo, "checkout", "-b", branch)
+	testutil.SetBranchPureFS(t, repo, branch)
 	now := time.Date(2026, 12, 29, 15, 5, 0, 0, time.UTC)
 
 	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})
@@ -3610,7 +3611,7 @@ func TestPersistAllowedSubagentMessageSkipsCoordinatorRecipientCursor(t *testing
 	ctx := context.Background()
 	branch := "feat/i83-r4-k1-recipient-cursor"
 	repo, home, env := initTestGitRepo(t, minimalProjectTOML)
-	runTestGit(t, repo, "checkout", "-b", branch)
+	testutil.SetBranchPureFS(t, repo, branch)
 	now := time.Date(2026, 12, 29, 15, 10, 0, 0, time.UTC)
 
 	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home, Env: env})

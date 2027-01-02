@@ -396,3 +396,56 @@ func TestComputeGitBlobOIDSHA1(t *testing.T) {
 		})
 	}
 }
+
+func TestHeadOIDPureFS(t *testing.T) {
+	t.Parallel()
+
+	t.Run("loose_ref", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		CloneGitRepo(t, repo, "main")
+		CommitFile(t, repo, "a.txt", "a\n", "c1")
+		want := RunGit(t, repo, "rev-parse", "HEAD")
+		if got := HeadOIDPureFS(t, repo); got != want {
+			t.Fatalf("HeadOIDPureFS(loose) = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("packed_ref", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		CloneGitRepo(t, repo, "main")
+		CommitFile(t, repo, "a.txt", "a\n", "c1")
+		want := RunGit(t, repo, "rev-parse", "HEAD")
+		RunGit(t, repo, "pack-refs", "--all", "--prune")
+		if got := HeadOIDPureFS(t, repo); got != want {
+			t.Fatalf("HeadOIDPureFS(packed) = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("detached_head", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		CloneGitRepo(t, repo, "main")
+		CommitFile(t, repo, "a.txt", "a\n", "c1")
+		want := RunGit(t, repo, "rev-parse", "HEAD")
+		RunGit(t, repo, "checkout", "--detach", "HEAD")
+		if got := HeadOIDPureFS(t, repo); got != want {
+			t.Fatalf("HeadOIDPureFS(detached) = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("linked_worktree", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		CloneGitRepo(t, repo, "main")
+		CommitFile(t, repo, "a.txt", "a\n", "c1")
+		wt := filepath.Join(t.TempDir(), "wt")
+		RunGit(t, repo, "worktree", "add", "-b", "feat/wt", wt)
+		CommitFile(t, wt, "b.txt", "b\n", "c2")
+		want := RunGit(t, wt, "rev-parse", "HEAD")
+		if got := HeadOIDPureFS(t, wt); got != want {
+			t.Fatalf("HeadOIDPureFS(linked worktree) = %q, want %q", got, want)
+		}
+	})
+}

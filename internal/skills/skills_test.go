@@ -885,7 +885,7 @@ func TestMatchSkillsFromDiffEndToEndAndAuditToggles(t *testing.T) {
 	}
 	runGitCmd(t, repo, "add", "-A")
 	runGitCmd(t, repo, "commit", "-m", "initial")
-	runGitCmd(t, repo, "checkout", "-b", "feat/routing")
+	testutil.SetBranchPureFS(t, repo, "feat/routing")
 
 	// Committed changes: backend + CI workflow (sec) + query_engine.py (perf) + exempt findings.md (with subprocess!)
 	if err := os.WriteFile(filepath.Join(repo, "src", "app.py"), []byte("X = 2\n"), 0o644); err != nil {
@@ -1037,7 +1037,7 @@ func TestMatchSkillsFromDiffEndToEndAndAuditToggles(t *testing.T) {
 		writeSkillFile(t, filepath.Join(gRepo, "pkg", "hello.go"), "package pkg\n\nfunc Hello() string { return \"a\" }\n")
 		runGitCmd(t, gRepo, "add", "-A")
 		runGitCmd(t, gRepo, "commit", "-m", "init")
-		runGitCmd(t, gRepo, "checkout", "-b", "feat/gate13-routing")
+		testutil.SetBranchPureFS(t, gRepo, "feat/gate13-routing")
 		writeSkillFile(t, filepath.Join(gRepo, "pkg", "hello.go"), "package pkg\n\nfunc Hello() string { return \"b\" }\n")
 		runGitCmd(t, gRepo, "add", "-A")
 		runGitCmd(t, gRepo, "commit", "-m", "benign edit")
@@ -1128,7 +1128,7 @@ func TestMatchSkillsFromDiffEndToEndAndAuditToggles(t *testing.T) {
 		writeSkillFile(t, filepath.Join(mono, "Services", "Api", "main.go"), "package api\n\nfunc Health() string { return \"ok\" }\n")
 		runGitCmd(t, mono, "add", ".")
 		runGitCmd(t, mono, "commit", "-m", "initial monorepo service")
-		runGitCmd(t, mono, "checkout", "-b", "feat/icase-skills")
+		testutil.SetBranchPureFS(t, mono, "feat/icase-skills")
 
 		authSrc := "package api\n\nimport \"crypto/subtle\"\n\nfunc VerifyToken(a, b []byte) bool {\n\treturn subtle.ConstantTimeCompare(a, b) == 1\n}\n"
 		writeSkillFile(t, filepath.Join(mono, "Services", "Api", "auth.go"), authSrc)

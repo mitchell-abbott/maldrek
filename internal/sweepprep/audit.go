@@ -838,14 +838,13 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 		return nil, err
 	}
 
-	topRes, topErr := gitutil.RunGit(ctx, root, "rev-parse", "--show-toplevel")
+	gitToplevel, topErr := gitutil.RepoRoot(ctx, root)
 	if topErr != nil {
 		return nil, &SweepPrepError{
-			Msg: fmt.Sprintf("unable to locate git repository root: %s", gitutil.FormatGitErrDetail(topErr, topRes.Stderr)),
+			Msg: fmt.Sprintf("unable to locate git repository root: %s", prescreens.RedactSecretsInText(topErr.Error())),
 			Err: topErr,
 		}
 	}
-	gitToplevel := strings.TrimSpace(topRes.Stdout)
 	if realTop, rerr := filepath.EvalSymlinks(gitToplevel); rerr == nil {
 		gitToplevel = realTop
 	}
@@ -861,14 +860,22 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 
 	branch := strings.TrimSpace(opts.Branch)
 	if branch == "" {
-		brRes, brErr := gitutil.RunGit(ctx, gitToplevel, "symbolic-ref", "--short", "HEAD")
-		if brErr != nil || strings.TrimSpace(brRes.Stdout) == "" {
-			return nil, &SweepPrepError{
-				Msg: "detached HEAD detected; pass --branch <name> to specify a branch explicitly",
-				Err: brErr,
-			}
+		if os.Getenv("GIT_DIR") == "" &&
+			os.Getenv("GIT_WORK_TREE") == "" &&
+			os.Getenv("GIT_COMMON_DIR") == "" &&
+			os.Getenv("GIT_CEILING_DIRECTORIES") == "" {
+			_, branch = gitutil.ResolveCurrentBranchPureFS(gitToplevel)
 		}
-		branch = strings.TrimSpace(brRes.Stdout)
+		if branch == "" {
+			brRes, brErr := gitutil.RunGit(ctx, gitToplevel, "symbolic-ref", "--short", "HEAD")
+			if brErr != nil || strings.TrimSpace(brRes.Stdout) == "" {
+				return nil, &SweepPrepError{
+					Msg: "detached HEAD detected; pass --branch <name> to specify a branch explicitly",
+					Err: brErr,
+				}
+			}
+			branch = strings.TrimSpace(brRes.Stdout)
+		}
 	}
 	if err := sweepreceipt.ValidateBranchName(branch); err != nil {
 		return nil, &SweepPrepError{
@@ -877,8 +884,8 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 		}
 	}
 	headSHA := ""
-	if hRes, hErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "HEAD"); hErr == nil {
-		headSHA = strings.TrimSpace(hRes.Stdout)
+	if h, hErr := gitutil.HeadSHA(ctx, gitToplevel); hErr == nil {
+		headSHA = h
 	}
 	effectiveBase := strings.TrimSpace(opts.BaseRef)
 	if effectiveBase == "" {

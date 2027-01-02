@@ -39,7 +39,7 @@ func setupCleanTestRepo(t *testing.T, branch string) (repo, home, stateDir strin
 	}
 	testutil.CommitFile(t, repo, "README.md", "# Test Repo\n", "init config")
 	if branch != "" && branch != "main" {
-		testutil.RunGit(t, repo, "checkout", "-b", branch)
+		testutil.SetBranchPureFS(t, repo, branch)
 		testutil.CommitFile(t, repo, "app.go", "package main\n", "feat commit")
 	}
 	var err error
@@ -195,7 +195,7 @@ func TestWorkflowAdvanceS10_DeliveryCleanupFlagsAndConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("config.Load: %v", err)
 		}
-		headSHA := strings.TrimSpace(testutil.RunGit(t, repo, "rev-parse", "HEAD"))
+		headSHA := testutil.HeadOIDPureFS(t, repo)
 		treeHash, _, err := sweepreceipt.ComputeNonExemptTreeHash(ctx, repo, "main", headSHA, cfg)
 		if err != nil {
 			t.Fatalf("ComputeNonExemptTreeHash: %v", err)

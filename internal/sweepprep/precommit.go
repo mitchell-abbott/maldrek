@@ -992,65 +992,78 @@ func resolvePreCommitGitState(
 ) (preCommitGitState, error) {
 	hasHead := false
 	headSHA := ""
-	headRes, headErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-	if headErr != nil && (ctx.Err() != nil || headRes.ExitCode < 0 || errors.Is(headErr, exec.ErrNotFound) || errors.Is(headErr, gitutil.ErrOutputTooLarge)) {
-		return preCommitGitState{}, &SweepPrepError{
-			Msg: fmt.Sprintf("unable to resolve HEAD: %s", gitutil.FormatGitErrDetail(headErr, headRes.Stderr)),
-			Err: headErr,
-		}
-	}
-	if headErr == nil {
-		candidate := strings.TrimSpace(headRes.Stdout)
-		if oidHexRE.MatchString(candidate) {
-			hasHead = true
-			headSHA = candidate
-		}
+	baseSHA := ""
+	batchedOK := false
+	if oids, ok, batchErr := gitutil.BatchResolveRefs(ctx, gitToplevel, "HEAD", effectiveBase); batchErr == nil && ok && len(oids) == 2 && oidHexRE.MatchString(oids[0]) && oidHexRE.MatchString(oids[1]) {
+		hasHead = true
+		headSHA = oids[0]
+		baseSHA = oids[1]
+		batchedOK = true
 	}
 
-	baseSHA := ""
-	baseRes, baseErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
-	if baseErr != nil && (ctx.Err() != nil || baseRes.ExitCode < 0 || errors.Is(baseErr, exec.ErrNotFound) || errors.Is(baseErr, gitutil.ErrOutputTooLarge)) {
-		return preCommitGitState{}, &SweepPrepError{
-			Msg: fmt.Sprintf("unable to resolve base ref %s: %s", checkbar.PythonReprString(prescreens.RedactSecretsInText(effectiveBase)), gitutil.FormatGitErrDetail(baseErr, baseRes.Stderr)),
-			Err: baseErr,
+	if !batchedOK {
+		headRes, headErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+		if headErr != nil && (ctx.Err() != nil || headRes.ExitCode < 0 || errors.Is(headErr, exec.ErrNotFound) || errors.Is(headErr, gitutil.ErrOutputTooLarge)) {
+			return preCommitGitState{}, &SweepPrepError{
+				Msg: fmt.Sprintf("unable to resolve HEAD: %s", gitutil.FormatGitErrDetail(headErr, headRes.Stderr)),
+				Err: headErr,
+			}
 		}
-	}
-	if baseErr == nil {
-		candidate := strings.TrimSpace(baseRes.Stdout)
-		if oidHexRE.MatchString(candidate) {
-			baseSHA = candidate
+		if headErr == nil {
+			candidate := strings.TrimSpace(headRes.Stdout)
+			if oidHexRE.MatchString(candidate) {
+				hasHead = true
+				headSHA = candidate
+			}
 		}
-	}
-	if baseSHA == "" && explicitBaseRef {
-		return preCommitGitState{}, &SweepPrepError{
-			Msg: fmt.Sprintf("base ref %s could not be resolved; pass --base <ref>", checkbar.PythonReprString(prescreens.RedactSecretsInText(effectiveBase))),
-			Err: baseErr,
+
+		baseRes, baseErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
+		if baseErr != nil && (ctx.Err() != nil || baseRes.ExitCode < 0 || errors.Is(baseErr, exec.ErrNotFound) || errors.Is(baseErr, gitutil.ErrOutputTooLarge)) {
+			return preCommitGitState{}, &SweepPrepError{
+				Msg: fmt.Sprintf("unable to resolve base ref %s: %s", checkbar.PythonReprString(prescreens.RedactSecretsInText(effectiveBase)), gitutil.FormatGitErrDetail(baseErr, baseRes.Stderr)),
+				Err: baseErr,
+			}
+		}
+		if baseErr == nil {
+			candidate := strings.TrimSpace(baseRes.Stdout)
+			if oidHexRE.MatchString(candidate) {
+				baseSHA = candidate
+			}
+		}
+		if baseSHA == "" && explicitBaseRef {
+			return preCommitGitState{}, &SweepPrepError{
+				Msg: fmt.Sprintf("base ref %s could not be resolved; pass --base <ref>", checkbar.PythonReprString(prescreens.RedactSecretsInText(effectiveBase))),
+				Err: baseErr,
+			}
 		}
 	}
 
 	branch := "HEAD"
-	branchRes, branchErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--abbrev-ref", "HEAD")
-	if branchErr != nil && (ctx.Err() != nil || branchRes.ExitCode < 0 || errors.Is(branchErr, exec.ErrNotFound) || errors.Is(branchErr, gitutil.ErrOutputTooLarge)) {
-		return preCommitGitState{}, &SweepPrepError{
-			Msg: fmt.Sprintf("unable to determine current branch: %s", gitutil.FormatGitErrDetail(branchErr, branchRes.Stderr)),
-			Err: branchErr,
-		}
-	}
-	if branchErr == nil {
-		if b := strings.TrimSpace(branchRes.Stdout); b != "" {
-			branch = b
+	if b, branchErr := gitutil.CurrentBranch(ctx, gitToplevel); branchErr == nil {
+		if trimmed := strings.TrimSpace(b); trimmed != "" {
+			branch = trimmed
 		}
 	} else {
-		symRes, symErr := gitutil.RunGit(ctx, gitToplevel, "symbolic-ref", "--short", "HEAD")
-		if symErr != nil && (ctx.Err() != nil || symRes.ExitCode < 0 || errors.Is(symErr, exec.ErrNotFound) || errors.Is(symErr, gitutil.ErrOutputTooLarge)) {
+		if ctx.Err() != nil || errors.Is(branchErr, exec.ErrNotFound) || errors.Is(branchErr, gitutil.ErrOutputTooLarge) {
 			return preCommitGitState{}, &SweepPrepError{
-				Msg: fmt.Sprintf("unable to resolve symbolic HEAD ref: %s", gitutil.FormatGitErrDetail(symErr, symRes.Stderr)),
-				Err: symErr,
+				Msg: fmt.Sprintf("unable to determine current branch: %s", prescreens.RedactSecretsInText(branchErr.Error())),
+				Err: branchErr,
 			}
 		}
-		if symErr == nil {
-			if b := strings.TrimSpace(symRes.Stdout); b != "" {
-				branch = b
+		if _, pureBranch := gitutil.ResolveCurrentBranchPureFS(gitToplevel); pureBranch != "" {
+			branch = pureBranch
+		} else {
+			symRes, symErr := gitutil.RunGit(ctx, gitToplevel, "symbolic-ref", "--short", "HEAD")
+			if symErr != nil && (ctx.Err() != nil || symRes.ExitCode < 0 || errors.Is(symErr, exec.ErrNotFound) || errors.Is(symErr, gitutil.ErrOutputTooLarge)) {
+				return preCommitGitState{}, &SweepPrepError{
+					Msg: fmt.Sprintf("unable to resolve symbolic HEAD ref: %s", gitutil.FormatGitErrDetail(symErr, symRes.Stderr)),
+					Err: symErr,
+				}
+			}
+			if symErr == nil {
+				if b := strings.TrimSpace(symRes.Stdout); b != "" {
+					branch = b
+				}
 			}
 		}
 	}

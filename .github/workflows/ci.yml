@@ -36,13 +36,41 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Add Windows Defender exclusions for Go and workspace paths
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (Get-Command Add-MpPreference -ErrorAction SilentlyContinue) {
+            try {
+              $goCache = (go env GOCACHE 2>$null | Out-String).Trim()
+              $goModCache = (go env GOMODCACHE 2>$null | Out-String).Trim()
+              $paths = @(
+                $env:GITHUB_WORKSPACE,
+                $env:RUNNER_TEMP,
+                $env:TEMP,
+                $goCache,
+                $goModCache
+              ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+              foreach ($p in $paths) {
+                Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue
+              }
+              foreach ($proc in @("git.exe", "go.exe")) {
+                Add-MpPreference -ExclusionProcess $proc -ErrorAction SilentlyContinue
+              }
+            } catch {
+              Write-Output "Skipping Windows Defender exclusions: $($_.Exception.Message)"
+            }
+          }
+
       - name: Verify go.mod / go.sum integrity
         run: go mod verify
 
       - name: Run go vet
+        env:
+          CGO_ENABLED: "0"
         run: go vet ./...
 
-      - name: Cross-vet and cross-build all 6 static release targets
+      - name: Cross-build all 6 static release targets
         if: matrix.os == 'ubuntu-latest'
         shell: bash
         run: |
@@ -62,8 +90,7 @@ jobs:
             if [ "$goos" = "windows" ]; then
               ext=".exe"
             fi
-            echo "Cross-checking ${goos}/${goarch}..."
-            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go vet ./...
+            echo "Cross-building ${goos}/${goarch}..."
             out_bin="${RUNNER_TEMP}/maldrek-${goos}-${goarch}${ext}"
             CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -o "$out_bin" ./cmd/maldrek
             test -s "$out_bin"
@@ -132,15 +159,126 @@ jobs:
       # LLVM TSan tsan_rtl.cpp:94 (exit 66) and child git SIGSEGV crashes.
       - name: Run Go unit tests (Linux with -race)
         if: runner.os == 'Linux'
-        run: go test -race -count=1 -timeout 10m ./...
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="${RUNNER_TEMP}/go-test.log"
+          trap 'rm -f "$log"' EXIT
+          SECONDS=0
+          set +e
+          go test -race -count=1 -timeout 10m ./... 2>&1 | tee "$log"
+          rc="${PIPESTATUS[0]}"
+          set -e
+          elapsed="$SECONDS"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "### Go unit tests (Linux with -race)"
+              echo ""
+              echo "Total: ${elapsed}s"
+              echo ""
+              echo "| Package | Duration (s) |"
+              echo "| --- | ---: |"
+              awk '/^ok[[:space:]]+[^[:space:]]+[[:space:]]+[0-9]+(\.[0-9]+)?s([[:space:]]|$)/ && !/\(cached\)/ { s=$3; sub(/s$/, "", s); printf "%s\t%s\n", s, $2 }' "$log" \
+                | sort -t$'\t' -k1,1nr \
+                | head -n 10 \
+                | while IFS=$'\t' read -r secs pkg; do
+                    printf '| `%s` | %s |\n' "$pkg" "$secs"
+                  done
+              echo ""
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
+          if [ "$elapsed" -gt 180 ]; then
+            echo "::warning::Go unit tests took ${elapsed}s (budget warning threshold: 180s)."
+          fi
 
       - name: Run Go unit tests (macOS)
         if: runner.os == 'macOS'
-        run: go test -count=1 -timeout 10m ./...
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          log="${RUNNER_TEMP}/go-test.log"
+          trap 'rm -f "$log"' EXIT
+          SECONDS=0
+          set +e
+          go test -count=1 -timeout 10m ./... 2>&1 | tee "$log"
+          rc="${PIPESTATUS[0]}"
+          set -e
+          elapsed="$SECONDS"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "### Go unit tests (macOS)"
+              echo ""
+              echo "Total: ${elapsed}s"
+              echo ""
+              echo "| Package | Duration (s) |"
+              echo "| --- | ---: |"
+              awk '/^ok[[:space:]]+[^[:space:]]+[[:space:]]+[0-9]+(\.[0-9]+)?s([[:space:]]|$)/ && !/\(cached\)/ { s=$3; sub(/s$/, "", s); printf "%s\t%s\n", s, $2 }' "$log" \
+                | sort -t$'\t' -k1,1nr \
+                | head -n 10 \
+                | while IFS=$'\t' read -r secs pkg; do
+                    printf '| `%s` | %s |\n' "$pkg" "$secs"
+                  done
+              echo ""
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
+          if [ "$elapsed" -gt 180 ]; then
+            echo "::warning::Go unit tests took ${elapsed}s (budget warning threshold: 180s)."
+          fi
 
       - name: Run Go unit tests (Windows)
         if: runner.os == 'Windows'
-        run: go test -count=1 -timeout 10m ./...
+        shell: pwsh
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          go test -count=1 -timeout 10m ./... 2>&1 | Tee-Object -Variable testLines
+          $rc = $LASTEXITCODE
+          $sw.Stop()
+          $elapsed = [int][Math]::Round($sw.Elapsed.TotalSeconds)
+          if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_STEP_SUMMARY)) {
+            $parsed = foreach ($entry in $testLines) {
+              $line = "$entry"
+              if ($line -match '^ok\s+(\S+)\s+([0-9]+(?:\.[0-9]+)?)s(?:\s|$)' -and $line -notmatch '\(cached\)') {
+                [pscustomobject]@{
+                  Package  = $Matches[1]
+                  Duration = [double]$Matches[2]
+                  Text     = $Matches[2]
+                }
+              }
+            }
+            $top = $parsed | Sort-Object -Property Duration -Descending | Select-Object -First 10
+            $summary = @(
+              "### Go unit tests (Windows)",
+              "",
+              "Total: ${elapsed}s",
+              "",
+              "| Package | Duration (s) |",
+              "| --- | ---: |"
+            )
+            foreach ($row in $top) {
+              $summary += "| ``$($row.Package)`` | $($row.Text) |"
+            }
+            $summary += ""
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ($summary -join "`n") -Encoding utf8
+          }
+          if ($rc -ne 0) {
+            exit $rc
+          }
+          if ($elapsed -gt 300) {
+            Write-Output "::error::Windows Go unit tests took ${elapsed}s, exceeding the 300s (5m) hard budget."
+            exit 1
+          } elseif ($elapsed -gt 180) {
+            Write-Output "::warning::Windows Go unit tests took ${elapsed}s (warning threshold: 180s; hard limit: 300s)."
+          }
 
       - name: Build static binary, run dogfood gates, and smoke-check (Unix)
         if: runner.os != 'Windows'

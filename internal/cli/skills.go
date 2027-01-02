@@ -618,8 +618,8 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 						StatusFilter: "all",
 						HomeDir:      homeDir,
 					}
-					if brRes, berr := gitutil.RunGit(cmd.Context(), repo, "rev-parse", "--abbrev-ref", "HEAD"); berr == nil && brRes.ExitCode == 0 {
-						if br := strings.TrimSpace(brRes.Stdout); br != "" && br != "HEAD" {
+					if br, berr := gitutil.CurrentBranch(cmd.Context(), repo); berr == nil {
+						if br = strings.TrimSpace(br); br != "" && br != "HEAD" {
 							listOpts.Branch = &br
 						}
 					}

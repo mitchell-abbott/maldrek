@@ -918,16 +918,12 @@ func resolveGitCheckContext(
 	explicitBaseRef *string,
 	stagedOnly bool,
 ) (*gitCheckContext, error) {
-	topRes, topErr := gitutil.RunGit(ctx, root, "rev-parse", "--show-toplevel")
+	toplevelStr, topErr := gitutil.RepoRoot(ctx, root)
 	if topErr != nil {
-		if topRes.ExitCode == -1 {
-			return &gitCheckContext{inGitRepo: false, gitUnavailable: true}, nil
+		if errors.Is(topErr, gitutil.ErrNotGitRepo) {
+			return &gitCheckContext{inGitRepo: false}, nil
 		}
-		return &gitCheckContext{inGitRepo: false}, nil
-	}
-	toplevelStr := strings.TrimSpace(topRes.Stdout)
-	if toplevelStr == "" {
-		return &gitCheckContext{inGitRepo: false}, nil
+		return &gitCheckContext{inGitRepo: false, gitUnavailable: true}, nil
 	}
 
 	gitToplevel, repoSubpath, err := resolveGitToplevelAndSubpath(root, toplevelStr)
@@ -950,51 +946,62 @@ func resolveGitCheckContext(
 		return nil, err
 	}
 
-	headRes, headErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 	headSHA := ""
-	if headErr == nil {
-		cand := strings.TrimSpace(headRes.Stdout)
-		if oidHexRE.MatchString(cand) {
-			headSHA = cand
+	baseSHA := ""
+	batchedOK := false
+	if oids, ok, batchErr := gitutil.BatchResolveRefs(ctx, gitToplevel, "HEAD", effectiveBase); batchErr == nil && ok && len(oids) == 2 && oidHexRE.MatchString(oids[0]) && oidHexRE.MatchString(oids[1]) {
+		headSHA = oids[0]
+		baseSHA = oids[1]
+		batchedOK = true
+	}
+
+	diffBase := ""
+	if !batchedOK {
+		headRes, headErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+		if headErr == nil {
+			cand := strings.TrimSpace(headRes.Stdout)
+			if oidHexRE.MatchString(cand) {
+				headSHA = cand
+			}
+		}
+
+		if headSHA == "" {
+			if explicitBaseRef != nil {
+				baseProbe, probeErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
+				if probeErr != nil || !oidHexRE.MatchString(strings.TrimSpace(baseProbe.Stdout)) {
+					return nil, &CheckBarError{
+						Msg: fmt.Sprintf("base ref %s could not be resolved; pass --base <ref>", PythonReprString(prescreens.RedactSecretsInText(effectiveBase))),
+					}
+				}
+				baseSHA = strings.TrimSpace(baseProbe.Stdout)
+			}
+		} else {
+			baseRes, baseErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
+			if baseErr == nil {
+				cand := strings.TrimSpace(baseRes.Stdout)
+				if oidHexRE.MatchString(cand) {
+					baseSHA = cand
+				}
+			}
+			if baseSHA == "" {
+				if explicitBaseRef != nil {
+					return nil, &CheckBarError{
+						Msg: fmt.Sprintf("base ref %s could not be resolved; pass --base <ref>", PythonReprString(prescreens.RedactSecretsInText(effectiveBase))),
+					}
+				}
+			}
 		}
 	}
 
-	baseSHA := ""
-	diffBase := ""
-	if headSHA == "" {
-		if explicitBaseRef != nil {
-			baseProbe, probeErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
-			if probeErr != nil || !oidHexRE.MatchString(strings.TrimSpace(baseProbe.Stdout)) {
-				return nil, &CheckBarError{
-					Msg: fmt.Sprintf("base ref %s could not be resolved; pass --base <ref>", PythonReprString(prescreens.RedactSecretsInText(effectiveBase))),
-				}
-			}
-			baseSHA = strings.TrimSpace(baseProbe.Stdout)
+	if headSHA != "" && baseSHA != "" {
+		mbRes, mbErr := gitutil.RunGit(ctx, gitToplevel, "merge-base", baseSHA, headSHA)
+		mbSHA := ""
+		if mbErr == nil {
+			mbSHA = strings.TrimSpace(mbRes.Stdout)
 		}
-	} else {
-		baseRes, baseErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
-		if baseErr == nil {
-			cand := strings.TrimSpace(baseRes.Stdout)
-			if oidHexRE.MatchString(cand) {
-				baseSHA = cand
-			}
-		}
-		if baseSHA == "" {
-			if explicitBaseRef != nil {
-				return nil, &CheckBarError{
-					Msg: fmt.Sprintf("base ref %s could not be resolved; pass --base <ref>", PythonReprString(prescreens.RedactSecretsInText(effectiveBase))),
-				}
-			}
-		} else {
-			mbRes, mbErr := gitutil.RunGit(ctx, gitToplevel, "merge-base", baseSHA, headSHA)
-			mbSHA := ""
-			if mbErr == nil {
-				mbSHA = strings.TrimSpace(mbRes.Stdout)
-			}
-			diffBase = baseSHA
-			if oidHexRE.MatchString(mbSHA) {
-				diffBase = mbSHA
-			}
+		diffBase = baseSHA
+		if oidHexRE.MatchString(mbSHA) {
+			diffBase = mbSHA
 		}
 	}
 

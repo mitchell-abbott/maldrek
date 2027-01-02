@@ -159,7 +159,7 @@ func setupProjectFeatureRepoTest(
 	writeProjectConfigTest(t, repo, cfgOpts)
 	runGitTest(t, repo, "add", ".")
 	runGitTest(t, repo, "commit", "-m", "initial")
-	runGitTest(t, repo, "checkout", "-b", featureBranch)
+	testutil.SetBranchPureFS(t, repo, featureBranch)
 	return home, repo
 }
 
@@ -235,7 +235,7 @@ func TestCheckBarProtectedFilesCommittedStagedRenameAndAllowOverride(t *testing.
 	writeProjectConfigTest(t, renameRepo, cfgOpts)
 	runGitTest(t, renameRepo, "add", ".")
 	runGitTest(t, renameRepo, "commit", "-m", "init")
-	runGitTest(t, renameRepo, "checkout", "-b", "feat/rename")
+	testutil.SetBranchPureFS(t, renameRepo, "feat/rename")
 
 	runGitTest(t, renameRepo, "mv", "config/policy.toml", "moved_policy.toml")
 	stagedRenameRep, err := RunCheckBar(ctx, renameRepo, Options{HomeDir: home})
@@ -267,7 +267,7 @@ func TestCheckBarProtectedFilesCommittedStagedRenameAndAllowOverride(t *testing.
 	}
 	runGitTest(t, mono, "add", ".")
 	runGitTest(t, mono, "commit", "-m", "init mono")
-	runGitTest(t, mono, "checkout", "-b", "feat/pkg-b")
+	testutil.SetBranchPureFS(t, mono, "feat/pkg-b")
 
 	writeFileTest(t, pkgB, "config/policy.toml", "ok = false\n")
 	if runtime.GOOS != "windows" {
@@ -312,7 +312,7 @@ func TestCheckBarProtectedFilesUntrackedDirsMergeBaseIgnorecaseAndAdvisories(t *
 	writeProjectConfigTest(t, untrackedRepo, cfgOpts)
 	runGitTest(t, untrackedRepo, "add", ".")
 	runGitTest(t, untrackedRepo, "commit", "-m", "initial")
-	runGitTest(t, untrackedRepo, "checkout", "-b", "feat/add-untracked")
+	testutil.SetBranchPureFS(t, untrackedRepo, "feat/add-untracked")
 
 	writeFileTest(t, untrackedRepo, "config/policy.toml", "secret = 1\n")
 
@@ -345,7 +345,7 @@ func TestCheckBarProtectedFilesUntrackedDirsMergeBaseIgnorecaseAndAdvisories(t *
 	runGitTest(t, mbRepo, "add", ".")
 	runGitTest(t, mbRepo, "commit", "-m", "base commit")
 
-	runGitTest(t, mbRepo, "checkout", "-b", "feat/clean")
+	testutil.SetBranchPureFS(t, mbRepo, "feat/clean")
 	writeFileTest(t, mbRepo, "src/app.py", "a = 2\n")
 	runGitTest(t, mbRepo, "add", "src/app.py")
 	runGitTest(t, mbRepo, "commit", "-m", "feature work")
@@ -384,7 +384,7 @@ func TestCheckBarProtectedFilesUntrackedDirsMergeBaseIgnorecaseAndAdvisories(t *
 	writeProjectConfigTest(t, caseRepo, caseOpts)
 	runGitTest(t, caseRepo, "add", ".")
 	runGitTest(t, caseRepo, "commit", "-m", "init")
-	runGitTest(t, caseRepo, "checkout", "-b", "feat/case")
+	testutil.SetBranchPureFS(t, caseRepo, "feat/case")
 
 	writeFileTest(t, caseRepo, "POLICY/INTENT.MD", "case variant\n")
 
@@ -1605,7 +1605,7 @@ func setupCommittedSecretTestRepo(t *testing.T, repo, branch string) {
 	writeProjectConfigTest(t, repo, defaultProjectConfigOpts())
 	runGitTest(t, repo, "add", ".")
 	runGitTest(t, repo, "commit", "-m", "initial")
-	runGitTest(t, repo, "checkout", "-b", branch)
+	testutil.SetBranchPureFS(t, repo, branch)
 }
 
 func assertSecretScanFailsRedacted(t *testing.T, ctx context.Context, repo, home, label, wantPath, rawSecret string) *CheckBarReport {
@@ -2124,7 +2124,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 	runGitTest(t, repo, "add", ".")
 	runGitTest(t, repo, "commit", "-m", "initial")
 
-	runGitTest(t, repo, "checkout", "-b", "feat/work")
+	testutil.SetBranchPureFS(t, repo, "feat/work")
 
 	cfg, err := config.DefaultConfigForProfile("standard")
 	if err != nil {
@@ -2193,6 +2193,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 	}
 
 	t.Run("specialist_generated_at_hard_rule", func(t *testing.T) {
+		t.Parallel()
 		renderValidSkill := func(domain, ver, stackHash, rulesHash, genAtLine, extraLine string) string {
 			return "---\n" +
 				"name: maldrek-tailored-" + domain + "\n" +
@@ -2272,12 +2273,13 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 				renderValidSkill("docs", fp.MaldrekVersion, fp.StackManifestHash, fp.RulesHash, `generated_at: "`+baseGenAt+`"`, ""))
 			runGitTest(t, r, "add", ".")
 			runGitTest(t, r, "commit", "-m", "initial specialists")
-			runGitTest(t, r, "checkout", "-b", "feat/spec-check")
+			testutil.SetBranchPureFS(t, r, "feat/spec-check")
 			return h, r, pkt
 		}
 
 		// 1. All 4 frontmatter/body combinations + --allow-protected non-bypass + CRLF + quoting.
 		t.Run("four_combinations_and_allow_protected_no_bypass", func(t *testing.T) {
+			t.Parallel()
 			h, r, pkt := setupSpecialistRepo(t, "repo", ".stewardkit/specialists")
 			fp := pkt.Fingerprint
 
@@ -2386,6 +2388,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 
 		// 1b. Direct YAML frontmatter parser edge-case parity (yaml/v4 Node).
 		t.Run("yaml_v4_frontmatter_edge_cases", func(t *testing.T) {
+			t.Parallel()
 			validCases := []struct {
 				name      string
 				raw       string
@@ -2452,6 +2455,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 
 		// 2. Newly added, deleted, legacy non-frontmatter base, and non-matching paths -> specialist_generated_at PASS.
 		t.Run("new_deleted_legacy_and_non_matching_paths", func(t *testing.T) {
+			t.Parallel()
 			h, r, pkt := setupSpecialistRepo(t, "repo", ".stewardkit/specialists")
 			fp := pkt.Fingerprint
 			runGitTest(t, r, "checkout", "main")
@@ -2492,6 +2496,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 
 		// 3. Symlinked SKILL.md replacing existing specialist -> FAIL closed.
 		t.Run("symlink_specialist_fails_closed", func(t *testing.T) {
+			t.Parallel()
 			if runtime.GOOS == "windows" {
 				t.Skip("POSIX symlink test skipped on Windows")
 			}
@@ -2519,6 +2524,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 
 		// 4. Custom specialists.repo_dir, storage="cache", Global Mode, non-git, unborn HEAD, and gate errors.
 		t.Run("custom_repo_dir_cache_global_nongit_unborn_and_errors", func(t *testing.T) {
+			t.Parallel()
 			// Custom repo_dir
 			h, r, pktCustom := setupSpecialistRepo(t, "repo", "team/custom-specialists")
 			fpCustom := pktCustom.Fingerprint
@@ -2599,6 +2605,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 
 		// 5. SEC-1: Pre-escape secret redaction (tab + GitHub token inside double-quoted YAML generated_at) + ModeExcluded guard.
 		t.Run("sec1_pre_escape_secret_redaction_and_excluded_mode", func(t *testing.T) {
+			t.Parallel()
 			h, r, _ := setupSpecialistRepo(t, "repo", ".stewardkit/specialists")
 			secretBody := strings.Repeat("A1b2C3", 6)
 			secretTok := "ghp_" + secretBody
@@ -2694,6 +2701,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 
 		// 6. SEC-2: .gitattributes + diff.<driver>.textconv must NEVER be executed (raw plumbing git cat-file blob).
 		t.Run("sec2_textconv_not_executed_and_raw_base_blob", func(t *testing.T) {
+			t.Parallel()
 			if runtime.GOOS == "windows" {
 				t.Skip("POSIX textconv executable filter test skipped on Windows")
 			}
@@ -2747,6 +2755,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 
 		// 7. SEC-2/SEC-3: Base 120000 symlink at merge-base replaced by regular file is ignored cleanly.
 		t.Run("sec2_base_120000_symlink_ignored", func(t *testing.T) {
+			t.Parallel()
 			h, r, pkt := setupSpecialistRepo(t, "repo", ".stewardkit/specialists")
 			fp := pkt.Fingerprint
 			runGitTest(t, r, "checkout", "main")
@@ -2776,6 +2785,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 
 		// 8. CR-1: POSIX literal backslash filename must NOT be misclassified as a repo specialist path.
 		t.Run("cr1_posix_literal_backslash_not_misclassified", func(t *testing.T) {
+			t.Parallel()
 			if runtime.GOOS == "windows" {
 				t.Skip("POSIX literal backslash filename test skipped on Windows")
 			}
@@ -2808,6 +2818,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 
 		// 9. SEC-3: core.ignorecase = true with case-mismatched repo_dir and monorepo subpath still catches violation.
 		t.Run("sec3_ignorecase_monorepo_and_mismatched_base_path", func(t *testing.T) {
+			t.Parallel()
 			// (a) Mismatched repo_dir casing under core.ignorecase = true
 			base := t.TempDir()
 			h := filepath.Join(base, "home")
@@ -2826,7 +2837,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 				renderSkill("1.2.1", `generated_at: "`+baseGenAt+`"`, baseBody))
 			runGitTest(t, r, "add", ".")
 			runGitTest(t, r, "commit", "-m", "initial ignorecase specialist")
-			runGitTest(t, r, "checkout", "-b", "feat/ignorecase")
+			testutil.SetBranchPureFS(t, r, "feat/ignorecase")
 
 			writeFileTest(t, r, ".stewardkit/specialists/backend/SKILL.md",
 				renderSkill("1.2.2", `generated_at: "`+updatedGenAt+`"`, baseBody))
@@ -2850,13 +2861,13 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 				renderSkill("1.2.1", `generated_at: "`+baseGenAt+`"`, baseBody))
 			runGitTest(t, monoTop, "add", ".")
 			runGitTest(t, monoTop, "commit", "-m", "initial monorepo specialist")
-			baseSHA := strings.TrimSpace(runGitTest(t, monoTop, "rev-parse", "HEAD"))
-			runGitTest(t, monoTop, "checkout", "-b", "feat/mono-ignorecase")
+			baseSHA := testutil.HeadOIDPureFS(t, monoTop)
+			testutil.SetBranchPureFS(t, monoTop, "feat/mono-ignorecase")
 			writeFileTest(t, subDir, ".stewardkit/specialists/backend/SKILL.md",
 				renderSkill("1.2.2", `generated_at: "`+updatedGenAt+`"`, baseBody))
 			runGitTest(t, monoTop, "add", ".")
 			runGitTest(t, monoTop, "commit", "-m", "violating monorepo bump")
-			headSHA := strings.TrimSpace(runGitTest(t, monoTop, "rev-parse", "HEAD"))
+			headSHA := testutil.HeadOIDPureFS(t, monoTop)
 
 			monoCfg, cfgErr := config.Load(ctx, subDir, config.LoadOptions{DisableLocal: true, DisableUser: true})
 			if cfgErr != nil {
@@ -2882,6 +2893,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 
 		// 10. PERF-1: CheckFoldedGitBarGates and resolved-git helpers match standalone parity across clean, dirty, and monorepo cases.
 		t.Run("perf1_folded_and_resolved_git_helpers_parity", func(t *testing.T) {
+			t.Parallel()
 			base := t.TempDir()
 			monoTop := filepath.Join(base, "mono")
 			initGitRepoTest(t, monoTop, "main")
@@ -2897,8 +2909,8 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 				renderSkill("1.2.1", `generated_at: "`+baseGenAt+`"`, baseBody))
 			runGitTest(t, monoTop, "add", ".")
 			runGitTest(t, monoTop, "commit", "-m", "initial monorepo service")
-			baseSHA := strings.TrimSpace(runGitTest(t, monoTop, "rev-parse", "HEAD"))
-			runGitTest(t, monoTop, "checkout", "-b", "feat/folded-parity")
+			baseSHA := testutil.HeadOIDPureFS(t, monoTop)
+			testutil.SetBranchPureFS(t, monoTop, "feat/folded-parity")
 
 			cfg, cfgErr := config.Load(ctx, subDir, config.LoadOptions{DisableLocal: true, DisableUser: true})
 			if cfgErr != nil {
@@ -3037,7 +3049,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 				renderSkill("1.2.2", `generated_at: "`+updatedGenAt+`"`, editedBody))
 			runGitTest(t, monoTop, "add", ".")
 			runGitTest(t, monoTop, "commit", "-m", "compliant specialist body update")
-			headSHA := strings.TrimSpace(runGitTest(t, monoTop, "rev-parse", "HEAD"))
+			headSHA := testutil.HeadOIDPureFS(t, monoTop)
 
 			pPass, sPass, ipPass, err := CheckFoldedGitBarGates(ctx, subDir, cfg, false, nil)
 			if err != nil || pPass.Status != checks.StatusPass || sPass.Status != checks.StatusPass || ipPass.Status != checks.StatusPass {
@@ -3113,6 +3125,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 	})
 
 	t.Run("repo_specialists_fresh_gate", func(t *testing.T) {
+		t.Parallel()
 		renderValidSkill := func(domain, ver, stackHash, rulesHash, genAt string) string {
 			return "---\n" +
 				"name: maldrek-tailored-" + domain + "\n" +
@@ -3162,7 +3175,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 			writeFileTest(t, r, "AGENTS.md", "# Rules\n- Run go test -race ./...\n")
 			runGitTest(t, r, "add", ".")
 			runGitTest(t, r, "commit", "-m", "init repo")
-			runGitTest(t, r, "checkout", "-b", "feat/fresh")
+			testutil.SetBranchPureFS(t, r, "feat/fresh")
 			loaded, err := config.Load(ctx, r, config.LoadOptions{DisableLocal: true, DisableUser: true})
 			if err != nil {
 				t.Fatal(err)
@@ -3347,6 +3360,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 
 		// 10. R1-1: Whitespace-padded specialist directory entry must FAIL closed (POSIX)
 		t.Run("whitespace_padded_domain_dir_fails_closed", func(t *testing.T) {
+			t.Parallel()
 			if runtime.GOOS == "windows" {
 				t.Skip("Windows strips trailing spaces from directory names")
 			}
@@ -3374,6 +3388,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 
 		// 11. R1-4: Anchored and empty-normalizing specialists.repo_dir values must FAIL closed
 		t.Run("anchored_and_empty_normalized_repo_dir_fails_closed", func(t *testing.T) {
+			t.Parallel()
 			cases := []struct {
 				name       string
 				repoDir    string
@@ -3413,6 +3428,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 			}
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
 					cfgCopy := *cfgLoaded
 					cfgCopy.Specialists.RepoDir = tc.repoDir
 					res, err := CheckRepoSpecialistsFreshGate(ctx, r, &cfgCopy)
@@ -3429,6 +3445,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 	})
 
 	t.Run("intent_propagation_gate", func(t *testing.T) {
+		t.Parallel()
 		setupIntentRepo := func(t *testing.T, withReadme, withHowItWorks bool) (string, string, *config.Config) {
 			t.Helper()
 			base := t.TempDir()
@@ -3453,7 +3470,7 @@ func TestCheckProtectedFilesGate(t *testing.T) {
 			}
 			runGitTest(t, r, "add", ".")
 			runGitTest(t, r, "commit", "-m", "initial docs")
-			runGitTest(t, r, "checkout", "-b", "feat/intent-prop")
+			testutil.SetBranchPureFS(t, r, "feat/intent-prop")
 			loaded, err := config.Load(ctx, r, config.LoadOptions{DisableLocal: true, DisableUser: true})
 			if err != nil {
 				t.Fatal(err)
@@ -3790,7 +3807,7 @@ func ComputeOrderTotal(items []int, discountPct int, taxRate int) int {
 	runGitTest(t, repo, "add", "-A")
 	runGitTest(t, repo, "commit", "-m", "initial")
 
-	runGitTest(t, repo, "checkout", "-b", "feat/dup-check")
+	testutil.SetBranchPureFS(t, repo, "feat/dup-check")
 	dupGo := `package invoice
 
 func CalculateInvoiceSum(amounts []int, rebatePct int, levyRate int) int {
@@ -3925,7 +3942,7 @@ func TestCheckIntentPropagationTeamDirectoryMode(t *testing.T) {
 		}
 		runGitTest(t, r, "add", ".")
 		runGitTest(t, r, "commit", "-m", "initial team docs")
-		runGitTest(t, r, "checkout", "-b", "feat/team-intent-prop")
+		testutil.SetBranchPureFS(t, r, "feat/team-intent-prop")
 		loaded, err := config.Load(ctx, r, config.LoadOptions{DisableLocal: true, DisableUser: true})
 		if err != nil {
 			t.Fatal(err)
@@ -4165,7 +4182,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		writeFileTest(t, repo, "src/app.py", "def ok():\n    return True\n")
 		runGitTest(t, repo, "add", ".")
 		runGitTest(t, repo, "commit", "-m", "initial")
-		runGitTest(t, repo, "checkout", "-b", "feat/staged-check")
+		testutil.SetBranchPureFS(t, repo, "feat/staged-check")
 
 		// 1. Unstaged protected edit + unstaged secret + untracked secret file are
 		// ignored under StagedOnly: true when only a clean file is staged.
@@ -4242,7 +4259,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		writeFileTest(t, repo, ".stewardkit/specialists/backend/SKILL.md", "# Pre-existing file\n")
 		runGitTest(t, repo, "add", ".")
 		runGitTest(t, repo, "commit", "-m", "pre-existing third-party layout")
-		runGitTest(t, repo, "checkout", "-b", "feat/work")
+		testutil.SetBranchPureFS(t, repo, "feat/work")
 
 		repClean, err := RunCheckBar(ctx, repo, Options{HomeDir: home})
 		if err != nil {
@@ -4376,7 +4393,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		writeFileTest(t, repo, "docs/findings.md", "# Findings\n")
 		runGitTest(t, repo, "add", ".")
 		runGitTest(t, repo, "commit", "-m", "initial")
-		runGitTest(t, repo, "checkout", "-b", "feat/docs-figures")
+		testutil.SetBranchPureFS(t, repo, "feat/docs-figures")
 
 		// Adding figures inside CHANGELOG.md, docs/findings.md (exempt), inside a
 		// fenced code block in docs/guide.md, and normal product-doc prose (section
@@ -4437,13 +4454,13 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		runGitTest(t, repo, "commit", "-m", "main base")
 
 		// Commit a figure on release/next (earlier branch before feature branch).
-		runGitTest(t, repo, "checkout", "-b", "release/next")
+		testutil.SetBranchPureFS(t, repo, "release/next")
 		writeFileTest(t, repo, "docs/guide.md", "# Guide\n\nHistorical note: expects $42.50 total.\n")
 		runGitTest(t, repo, "add", "docs/guide.md")
 		runGitTest(t, repo, "commit", "-m", "release/next doc note")
 
 		// Branch feature off release/next with a clean code edit only.
-		runGitTest(t, repo, "checkout", "-b", "feat/clean-feature")
+		testutil.SetBranchPureFS(t, repo, "feat/clean-feature")
 		writeFileTest(t, repo, "src/clean.py", "def ok():\n    return True\n")
 		runGitTest(t, repo, "add", "src/clean.py")
 		runGitTest(t, repo, "commit", "-m", "clean feature")
@@ -4493,7 +4510,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		writeFileTest(t, repo, "docs/tests.md", "# Tests\n\n### tests/test_core.py\n\n- `test_legacy`: existing test before branch.\n")
 		runGitTest(t, repo, "add", ".")
 		runGitTest(t, repo, "commit", "-m", "initial")
-		runGitTest(t, repo, "checkout", "-b", "feat/real-cases")
+		testutil.SetBranchPureFS(t, repo, "feat/real-cases")
 
 		// 1. Newly added bullet missing date and source citation fails.
 		writeFileTest(t, repo, "docs/tests.md", "# Tests\n\n### tests/test_core.py\n\n- `test_legacy`: existing test before branch.\n- `test_speculative`: hypothetical boundary input.\n")
@@ -4593,7 +4610,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		writeFileTest(t, repo, "docs/findings.md", validFindings)
 		runGitTest(t, repo, "add", ".")
 		runGitTest(t, repo, "commit", "-m", "initial")
-		runGitTest(t, repo, "checkout", "-b", "feat/check")
+		testutil.SetBranchPureFS(t, repo, "feat/check")
 
 		// 1. Valid findings ledger passes.
 		passRep, err := RunCheckBar(ctx, repo, Options{HomeDir: home, IncludePrescreens: Bool(false)})
@@ -4681,7 +4698,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		writeFileTest(t, globalRepo, "README.md", "# Third Party\n")
 		runGitTest(t, globalRepo, "add", ".")
 		runGitTest(t, globalRepo, "commit", "-m", "init")
-		runGitTest(t, globalRepo, "checkout", "-b", "feat/spoof")
+		testutil.SetBranchPureFS(t, globalRepo, "feat/spoof")
 		writeFileTest(t, globalRepo, "README.md", "# Third Party\n++ /dev/null\n<!-- stewardkit:start -->\n")
 
 		globalCfg, err := config.DefaultConfigForProfile("standard")
@@ -4705,7 +4722,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		writeFileTest(t, projRepo, "docs/tests.md", "# Tests\n\n### tests/test_core.py\n")
 		runGitTest(t, projRepo, "add", ".")
 		runGitTest(t, projRepo, "commit", "-m", "init")
-		runGitTest(t, projRepo, "checkout", "-b", "feat/spoof")
+		testutil.SetBranchPureFS(t, projRepo, "feat/spoof")
 
 		writeFileTest(t, projRepo, "docs/guide.md", "# Guide\n++ /dev/null\nTotal cost is $142.50.\n")
 		writeFileTest(t, projRepo, "docs/tests.md", "# Tests\n\n### tests/test_core.py\n++ /dev/null\n- `test_spoof`: Missing provenance after spoof header.\n")
@@ -4782,7 +4799,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		writeFileTest(t, repo, "README.md", "# Attr\n")
 		runGitTest(t, repo, "add", ".")
 		runGitTest(t, repo, "commit", "-m", "init")
-		runGitTest(t, repo, "checkout", "-b", "feat/attrs")
+		testutil.SetBranchPureFS(t, repo, "feat/attrs")
 
 		writeFileTest(t, repo, "tests/parse_test.rs", "// Source: RFC 9110, 2026-01-15\n#[test]\nfn test_parse() {}\n\n// Source: RFC 9110, 2026-01-15\n#[test]\nfn parse_ok() {}\n")
 		writeFileTest(t, repo, "tests/test_parse.py", "# Source: RFC 9110, 2026-01-15\n@pytest.mark.slow\ndef test_parse():\n    assert True\n")
@@ -4837,7 +4854,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		writeFileTest(t, repo, "docs/guide.md", "# Guide\n")
 		runGitTest(t, repo, "add", ".")
 		runGitTest(t, repo, "commit", "-m", "init")
-		runGitTest(t, repo, "checkout", "-b", "feat/fail-closed")
+		testutil.SetBranchPureFS(t, repo, "feat/fail-closed")
 
 		cfg, err := config.Load(ctx, repo, config.LoadOptions{DisableLocal: true, DisableUser: true})
 		if err != nil {
@@ -4877,7 +4894,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		writeFileTest(t, globalRepo, "README.md", "# Global\n")
 		runGitTest(t, globalRepo, "add", ".")
 		runGitTest(t, globalRepo, "commit", "-m", "init")
-		runGitTest(t, globalRepo, "checkout", "-b", "feat/work")
+		testutil.SetBranchPureFS(t, globalRepo, "feat/work")
 		if err := os.WriteFile(filepath.Join(globalRepo, "untracked_corrupt.md"), []byte{0xff, 0xfe, 0xfd}, 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -4901,14 +4918,14 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		writeFileTest(t, projRepo, "docs/guide.md", "# Guide\n")
 		runGitTest(t, projRepo, "add", ".")
 		runGitTest(t, projRepo, "commit", "-m", "init")
-		baseSHA := strings.TrimSpace(runGitTest(t, projRepo, "rev-parse", "HEAD"))
-		runGitTest(t, projRepo, "checkout", "-b", "feat/resolved")
+		baseSHA := testutil.HeadOIDPureFS(t, projRepo)
+		testutil.SetBranchPureFS(t, projRepo, "feat/resolved")
 
 		writeFileTest(t, projRepo, "docs/guide.md", "# Guide\n\nTotal cost is $142.50.\n")
 		writeFileTest(t, projRepo, "docs/tests.md", "# Tests\n\n### tests/test_core.py\n- `test_missing`: No provenance.\n")
 		runGitTest(t, projRepo, "add", ".")
 		runGitTest(t, projRepo, "commit", "-m", "add guide and test")
-		headSHA := strings.TrimSpace(runGitTest(t, projRepo, "rev-parse", "HEAD"))
+		headSHA := testutil.HeadOIDPureFS(t, projRepo)
 		diffText := runGitTest(t, projRepo, "diff", "--src-prefix=a/", "--dst-prefix=b/", baseSHA+".."+headSHA)
 
 		projCfg, err := config.Load(ctx, projRepo, config.LoadOptions{DisableLocal: true, DisableUser: true})
@@ -4946,12 +4963,12 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		writeFileTest(t, globalRepo, "README.md", "# Third Party\n")
 		runGitTest(t, globalRepo, "add", ".")
 		runGitTest(t, globalRepo, "commit", "-m", "init")
-		gBase := strings.TrimSpace(runGitTest(t, globalRepo, "rev-parse", "HEAD"))
-		runGitTest(t, globalRepo, "checkout", "-b", "feat/global-resolved")
+		gBase := testutil.HeadOIDPureFS(t, globalRepo)
+		testutil.SetBranchPureFS(t, globalRepo, "feat/global-resolved")
 		writeFileTest(t, globalRepo, "README.md", "# Third Party\n<!-- stewardkit:start -->\n")
 		runGitTest(t, globalRepo, "add", ".")
 		runGitTest(t, globalRepo, "commit", "-m", "leak marker")
-		gHead := strings.TrimSpace(runGitTest(t, globalRepo, "rev-parse", "HEAD"))
+		gHead := testutil.HeadOIDPureFS(t, globalRepo)
 		gDiff := runGitTest(t, globalRepo, "diff", "--src-prefix=a/", "--dst-prefix=b/", gBase+".."+gHead)
 
 		globalCfg, _ := config.DefaultConfigForProfile("standard")
@@ -5018,7 +5035,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		writeFileTest(t, repo, ".stewardkit/specialists/beta/SKILL.md", renderBeta("Initial beta body."))
 		runGitTest(t, repo, "add", ".")
 		runGitTest(t, repo, "commit", "-m", "initial")
-		runGitTest(t, repo, "checkout", "-b", "feat/batch-oversize")
+		testutil.SetBranchPureFS(t, repo, "feat/batch-oversize")
 
 		// 1. Tamper existing beta specialist body WITHOUT updating generated_at, and stage it.
 		writeFileTest(t, repo, ".stewardkit/specialists/beta/SKILL.md", renderBeta("Tampered beta body without generated_at update."))
@@ -5374,7 +5391,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		writeFileTest(t, repo, "src/app.py", "def ok():\n    return 1\n")
 		runGitTest(t, repo, "add", ".")
 		runGitTest(t, repo, "commit", "-m", "initial")
-		runGitTest(t, repo, "checkout", "-b", "feat/perf-mode-off")
+		testutil.SetBranchPureFS(t, repo, "feat/perf-mode-off")
 		writeFileTest(t, repo, "src/app.py", "import re\n\ndef slow(items):\n    for x in items:\n        re.compile(x)\n")
 		runGitTest(t, repo, "add", "src/app.py")
 		runGitTest(t, repo, "commit", "-m", "add loop regex")
@@ -5729,7 +5746,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		writeFileTest(t, provRepo, "docs/tests.md", "# Tests\n\n### tests/test_core.py\n\n- `test_legacy`: existing test.\n")
 		runGitTest(t, provRepo, "add", ".")
 		runGitTest(t, provRepo, "commit", "-m", "initial")
-		runGitTest(t, provRepo, "checkout", "-b", "feat/thematic-fence-prov")
+		testutil.SetBranchPureFS(t, provRepo, "feat/thematic-fence-prov")
 
 		writeFileTest(t, provRepo, "docs/tests.md",
 			"---\n```text\n- `test_fenced_example`: hypothetical 42 items\n```\n---\n\n### tests/test_core.py\n\n- `test_legacy`: existing test.\n- `test_real`: observed on 2026-12-18 (source: issue #42).\n",
@@ -5793,7 +5810,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		writeFileTest(t, diffRepo, "docs/guide.md", "# Guide\n")
 		runGitTest(t, diffRepo, "add", ".")
 		runGitTest(t, diffRepo, "commit", "-m", "initial")
-		runGitTest(t, diffRepo, "checkout", "-b", "feat/heading-scope")
+		testutil.SetBranchPureFS(t, diffRepo, "feat/heading-scope")
 
 		// Legitimate top-level ATX headings added to docs/guide.md stay skipped.
 		writeFileTest(t, diffRepo, "docs/guide.md", "# Guide\n\n# Budget $42.50\n## Suite 560 unit tests\n###### Coverage 98.5%\n")
@@ -5855,7 +5872,7 @@ func TestCheckBarWave4AGates(t *testing.T) {
 		writeFileTest(t, rcRepo, "docs/tests.md", "# Tests\n\n### tests/test_core.py\n\n- `test_legacy`: existing test.\n")
 		runGitTest(t, rcRepo, "add", ".")
 		runGitTest(t, rcRepo, "commit", "-m", "initial")
-		runGitTest(t, rcRepo, "checkout", "-b", "feat/setext-cont")
+		testutil.SetBranchPureFS(t, rcRepo, "feat/setext-cont")
 
 		writeFileTest(t, rcRepo, "docs/tests.md", contContent)
 		rcCfg, err := config.Load(ctx, rcRepo, config.LoadOptions{HomeDir: rcHome})
@@ -5980,7 +5997,7 @@ func TestCheckBarBlockedNewGlobs(t *testing.T) {
 		t.Fatalf("config.Load: %v", err)
 	}
 	baseSHA := strings.TrimSpace(runGitTest(t, repo, "rev-parse", "main"))
-	headSHA := strings.TrimSpace(runGitTest(t, repo, "rev-parse", "HEAD"))
+	headSHA := testutil.HeadOIDPureFS(t, repo)
 	resolvedBN, err := CheckArchGuardrailBarGatesWithResolvedGit(ctx, repo, loadedCfg, false, ResolvedGitInput{
 		GitToplevel:           repo,
 		EffectiveBase:         "main",
@@ -6086,14 +6103,14 @@ func TestRunFoldedBarGatesBatchAndRunCheckBarResolvedGit(t *testing.T) {
 	writeFileTest(t, projRepo, "app.go", "package app\n")
 	runGitTest(t, projRepo, "add", ".")
 	runGitTest(t, projRepo, "commit", "-m", "init")
-	baseSHA := strings.TrimSpace(runGitTest(t, projRepo, "rev-parse", "HEAD"))
+	baseSHA := testutil.HeadOIDPureFS(t, projRepo)
 
-	runGitTest(t, projRepo, "checkout", "-b", "feat/batch-test")
+	testutil.SetBranchPureFS(t, projRepo, "feat/batch-test")
 	writeFileTest(t, projRepo, "docs/intent.md", "# Intent\n\nUpdated goal.\n")
 	writeFileTest(t, projRepo, "legacy/new_file.go", "package legacy\n")
 	runGitTest(t, projRepo, "add", ".")
 	runGitTest(t, projRepo, "commit", "-m", "modify protected and add blocked")
-	headSHA := strings.TrimSpace(runGitTest(t, projRepo, "rev-parse", "HEAD"))
+	headSHA := testutil.HeadOIDPureFS(t, projRepo)
 
 	resolvedProjRepo, err := resolveExistingDirPath(projRepo)
 	if err != nil {
@@ -6198,12 +6215,12 @@ func TestRunFoldedBarGatesBatchAndRunCheckBarResolvedGit(t *testing.T) {
 	writeFileTest(t, globalRepo, "app.go", "package app\n")
 	runGitTest(t, globalRepo, "add", ".")
 	runGitTest(t, globalRepo, "commit", "-m", "init")
-	gBase := strings.TrimSpace(runGitTest(t, globalRepo, "rev-parse", "HEAD"))
-	runGitTest(t, globalRepo, "checkout", "-b", "feat/global-batch")
+	gBase := testutil.HeadOIDPureFS(t, globalRepo)
+	testutil.SetBranchPureFS(t, globalRepo, "feat/global-batch")
 	writeFileTest(t, globalRepo, "docs/findings.md", "# Findings\n")
 	runGitTest(t, globalRepo, "add", ".")
 	runGitTest(t, globalRepo, "commit", "-m", "add findings")
-	gHead := strings.TrimSpace(runGitTest(t, globalRepo, "rev-parse", "HEAD"))
+	gHead := testutil.HeadOIDPureFS(t, globalRepo)
 	resolvedGlobalRepo, err := resolveExistingDirPath(globalRepo)
 	if err != nil {
 		t.Fatal(err)
@@ -6288,8 +6305,8 @@ func TestRunFoldedBarGatesBatchAndRunCheckBarResolvedGit(t *testing.T) {
 		writeFileTest(t, r1k1Repo, "app.go", "package app\n")
 		runGitTest(t, r1k1Repo, "add", ".")
 		runGitTest(t, r1k1Repo, "commit", "-m", "init")
-		rBase := strings.TrimSpace(runGitTest(t, r1k1Repo, "rev-parse", "HEAD"))
-		runGitTest(t, r1k1Repo, "checkout", "-b", "feat/r1k1")
+		rBase := testutil.HeadOIDPureFS(t, r1k1Repo)
+		testutil.SetBranchPureFS(t, r1k1Repo, "feat/r1k1")
 		// Untracked file containing a fake GitHub token (split so secret_scan ignores test source).
 		fakeTok := "ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
 		writeFileTest(t, r1k1Repo, "leak.txt", "token="+fakeTok+"\n")
@@ -6340,7 +6357,7 @@ func TestRunFoldedBarGatesBatchAndRunCheckBarResolvedGit(t *testing.T) {
 		writeFileTest(t, rmRepo, ".env", "PLACEHOLDER=1\n")
 		runGitTest(t, rmRepo, "add", "-f", ".")
 		runGitTest(t, rmRepo, "commit", "-m", "init with tracked .env")
-		runGitTest(t, rmRepo, "checkout", "-b", "feat/rm-env")
+		testutil.SetBranchPureFS(t, rmRepo, "feat/rm-env")
 		runGitTest(t, rmRepo, "rm", "--cached", ".env")
 		resolvedRM, err := resolveExistingDirPath(rmRepo)
 		if err != nil {
@@ -6379,7 +6396,7 @@ func TestRunFoldedBarGatesBatchAndRunCheckBarResolvedGit(t *testing.T) {
 		writeFileTest(t, subDir, "docs/how-it-works.md", "# How It Works\n")
 		runGitTest(t, monoRepo, "add", ".")
 		runGitTest(t, monoRepo, "commit", "-m", "init mono")
-		runGitTest(t, monoRepo, "checkout", "-b", "feat/mono-env")
+		testutil.SetBranchPureFS(t, monoRepo, "feat/mono-env")
 		writeFileTest(t, monoRepo, ".env", "PLACEHOLDER=1\n")
 		runGitTest(t, monoRepo, "add", "-f", ".env")
 		resolvedSub, err := resolveExistingDirPath(subDir)

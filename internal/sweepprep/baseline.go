@@ -526,27 +526,40 @@ func resolveBaselineGitAndChecks(
 	opts BaselineOptions,
 	testTimeout int,
 ) (baselineGitAndChecks, error) {
-	headRes, headErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-	headSHA := strings.TrimSpace(headRes.Stdout)
-	if headErr != nil || headSHA == "" {
-		return baselineGitAndChecks{}, &SweepPrepError{Msg: "HEAD has no commits yet", Err: headErr}
+	wantBase := !opts.SkipChecks || validatedBaseRef != nil
+	var (
+		headSHA     string
+		baseSHA     string
+		batchedBase bool
+	)
+	if wantBase && effectiveBase != "" {
+		if oids, ok, batchErr := gitutil.BatchResolveRefs(ctx, gitToplevel, "HEAD", effectiveBase); batchErr == nil && ok && len(oids) == 2 && oidHexRE.MatchString(oids[0]) && oidHexRE.MatchString(oids[1]) {
+			headSHA = oids[0]
+			baseSHA = oids[1]
+			batchedBase = true
+		}
 	}
-	if !oidHexRE.MatchString(headSHA) {
-		return baselineGitAndChecks{}, &SweepPrepError{Msg: fmt.Sprintf("unexpected HEAD commit OID: %s", checkbar.PythonReprString(headSHA))}
+	if headSHA == "" {
+		headRes, headErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+		headSHA = strings.TrimSpace(headRes.Stdout)
+		if headErr != nil || headSHA == "" {
+			return baselineGitAndChecks{}, &SweepPrepError{Msg: "HEAD has no commits yet", Err: headErr}
+		}
+		if !oidHexRE.MatchString(headSHA) {
+			return baselineGitAndChecks{}, &SweepPrepError{Msg: fmt.Sprintf("unexpected HEAD commit OID: %s", checkbar.PythonReprString(headSHA))}
+		}
 	}
 
-	branchRes, branchErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--abbrev-ref", "HEAD")
-	if branchErr != nil && (ctx.Err() != nil || branchRes.ExitCode < 0 || errors.Is(branchErr, exec.ErrNotFound) || errors.Is(branchErr, gitutil.ErrOutputTooLarge)) {
-		return baselineGitAndChecks{}, &SweepPrepError{
-			Msg: fmt.Sprintf("unable to determine current branch: %s", gitutil.FormatGitErrDetail(branchErr, branchRes.Stderr)),
-			Err: branchErr,
-		}
-	}
 	branch := "HEAD"
-	if branchErr == nil {
-		if b := strings.TrimSpace(branchRes.Stdout); b != "" {
-			branch = b
+	if b, branchErr := gitutil.CurrentBranch(ctx, gitToplevel); branchErr != nil {
+		if ctx.Err() != nil || errors.Is(branchErr, exec.ErrNotFound) || errors.Is(branchErr, gitutil.ErrOutputTooLarge) {
+			return baselineGitAndChecks{}, &SweepPrepError{
+				Msg: fmt.Sprintf("unable to determine current branch: %s", prescreens.RedactSecretsInText(branchErr.Error())),
+				Err: branchErr,
+			}
 		}
+	} else if trimmed := strings.TrimSpace(b); trimmed != "" {
+		branch = trimmed
 	}
 
 	statusOut, statusErr := gitutil.RunPorcelainStatusZ(ctx, gitToplevel, scope, "")
@@ -557,38 +570,41 @@ func resolveBaselineGitAndChecks(
 	dirty := len(dirtyFiles) > 0
 
 	diffBase := ""
-	if !opts.SkipChecks || validatedBaseRef != nil {
-		baseSHA := ""
-		baseRes, baseErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
-		if baseErr != nil && (ctx.Err() != nil || baseRes.ExitCode < 0 || errors.Is(baseErr, exec.ErrNotFound) || errors.Is(baseErr, gitutil.ErrOutputTooLarge)) {
-			return baselineGitAndChecks{}, &SweepPrepError{
-				Msg: fmt.Sprintf("unable to resolve base ref %s: %s", checkbar.PythonReprString(prescreens.RedactSecretsInText(effectiveBase)), gitutil.FormatGitErrDetail(baseErr, baseRes.Stderr)),
-				Err: baseErr,
-			}
-		}
-		if baseErr == nil {
-			if candidate := strings.TrimSpace(baseRes.Stdout); oidHexRE.MatchString(candidate) {
-				baseSHA = candidate
-			}
-		}
-		if baseSHA == "" && !strings.HasPrefix(effectiveBase, "origin/") {
-			origRes, origErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "origin/"+effectiveBase+"^{commit}")
-			if origErr != nil && (ctx.Err() != nil || origRes.ExitCode < 0 || errors.Is(origErr, exec.ErrNotFound) || errors.Is(origErr, gitutil.ErrOutputTooLarge)) {
+	if wantBase {
+		var baseErr error
+		if !batchedBase {
+			baseRes, bErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
+			baseErr = bErr
+			if baseErr != nil && (ctx.Err() != nil || baseRes.ExitCode < 0 || errors.Is(baseErr, exec.ErrNotFound) || errors.Is(baseErr, gitutil.ErrOutputTooLarge)) {
 				return baselineGitAndChecks{}, &SweepPrepError{
-					Msg: fmt.Sprintf("unable to resolve base ref %s: %s", checkbar.PythonReprString(prescreens.RedactSecretsInText("origin/"+effectiveBase)), gitutil.FormatGitErrDetail(origErr, origRes.Stderr)),
-					Err: origErr,
+					Msg: fmt.Sprintf("unable to resolve base ref %s: %s", checkbar.PythonReprString(prescreens.RedactSecretsInText(effectiveBase)), gitutil.FormatGitErrDetail(baseErr, baseRes.Stderr)),
+					Err: baseErr,
 				}
 			}
-			if origErr == nil {
-				if candidate := strings.TrimSpace(origRes.Stdout); oidHexRE.MatchString(candidate) {
+			if baseErr == nil {
+				if candidate := strings.TrimSpace(baseRes.Stdout); oidHexRE.MatchString(candidate) {
 					baseSHA = candidate
 				}
 			}
-		}
-		if baseSHA == "" && validatedBaseRef != nil {
-			return baselineGitAndChecks{}, &SweepPrepError{
-				Msg: fmt.Sprintf("base ref %s could not be resolved; pass --base <ref>", checkbar.PythonReprString(prescreens.RedactSecretsInText(effectiveBase))),
-				Err: baseErr,
+			if baseSHA == "" && !strings.HasPrefix(effectiveBase, "origin/") {
+				origRes, origErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "origin/"+effectiveBase+"^{commit}")
+				if origErr != nil && (ctx.Err() != nil || origRes.ExitCode < 0 || errors.Is(origErr, exec.ErrNotFound) || errors.Is(origErr, gitutil.ErrOutputTooLarge)) {
+					return baselineGitAndChecks{}, &SweepPrepError{
+						Msg: fmt.Sprintf("unable to resolve base ref %s: %s", checkbar.PythonReprString(prescreens.RedactSecretsInText("origin/"+effectiveBase)), gitutil.FormatGitErrDetail(origErr, origRes.Stderr)),
+						Err: origErr,
+					}
+				}
+				if origErr == nil {
+					if candidate := strings.TrimSpace(origRes.Stdout); oidHexRE.MatchString(candidate) {
+						baseSHA = candidate
+					}
+				}
+			}
+			if baseSHA == "" && validatedBaseRef != nil {
+				return baselineGitAndChecks{}, &SweepPrepError{
+					Msg: fmt.Sprintf("base ref %s could not be resolved; pass --base <ref>", checkbar.PythonReprString(prescreens.RedactSecretsInText(effectiveBase))),
+					Err: baseErr,
+				}
 			}
 		}
 		if baseSHA != "" {

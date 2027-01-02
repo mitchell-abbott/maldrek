@@ -32,6 +32,7 @@ func makeFixtureDist(t *testing.T, version string) (distDir string, wantDigests 
 }
 
 func TestRenderChecksumsAndHomebrewFormula(t *testing.T) {
+	t.Parallel()
 	const ver = "1.0.0"
 	distDir, wantDigests := makeFixtureDist(t, ver)
 	outRoot := t.TempDir()
@@ -152,6 +153,7 @@ func TestRenderChecksumsAndHomebrewFormula(t *testing.T) {
 }
 
 func TestMissingExtraEmptyAndSymlinkArchivesRejected(t *testing.T) {
+	t.Parallel()
 	const ver = "1.0.0"
 
 	// Missing archive rejected.
@@ -202,6 +204,7 @@ func TestMissingExtraEmptyAndSymlinkArchivesRejected(t *testing.T) {
 }
 
 func TestInvalidSemVerAndRepoInjectionRejected(t *testing.T) {
+	t.Parallel()
 	distDir, _ := makeFixtureDist(t, "1.0.0")
 
 	badVersions := []string{

@@ -459,8 +459,65 @@ func ResolveRepoSubpath(gitToplevel, resolvedRepo string) (resolvedTop, repoSubp
 	return resolvedTop, ""
 }
 
+const maxPackedRefsBytes = 16 * 1024 * 1024
+
+func lookupPackedRefPureFS(refBase, refName string) bool {
+	content, err := fsutil.ReadRegularUTF8Bounded(filepath.Join(refBase, "packed-refs"), maxPackedRefsBytes)
+	if err != nil {
+		return false
+	}
+	for _, rawLine := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(strings.TrimSuffix(rawLine, "\r"))
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "^") {
+			continue
+		}
+		oid, name, ok := strings.Cut(line, " ")
+		if ok && strings.TrimSpace(name) == refName && commitOIDHexRE.MatchString(oid) {
+			return true
+		}
+	}
+	return false
+}
+
 // CurrentBranch returns the current branch name (or "HEAD" when detached).
 func CurrentBranch(ctx context.Context, dir string) (string, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if _, err := ResolveGitExecutable(); err != nil {
+		return "", fmt.Errorf("determine current branch: %w", fmt.Errorf("resolve git executable: %w", err))
+	}
+	if ctrl, _, isValid := resolveWorktreePureFS(dir); isValid {
+		refBase := ctrl.GitCommonDir
+		if refBase == "" {
+			refBase = ctrl.GitDir
+		}
+		if _, statErr := os.Lstat(filepath.Join(refBase, "reftable")); errors.Is(statErr, os.ErrNotExist) {
+			if headLine, ok := ReadBoundedGitPointerLine(ctrl.GitDir, "HEAD"); ok {
+				if commitOIDHexRE.MatchString(headLine) {
+					return "HEAD", nil
+				}
+				if len(headLine) >= 4 && strings.EqualFold(headLine[:4], "ref:") {
+					target := strings.TrimSpace(headLine[4:])
+					if branch, hasPrefix := strings.CutPrefix(target, "refs/heads/"); hasPrefix {
+						branch = strings.TrimSpace(branch)
+						if err := ValidateGitRef(branch); err != nil {
+							return "", fmt.Errorf("determine current branch: %w", err)
+						}
+						fullRef := "refs/heads/" + branch
+						loosePath := filepath.Join(refBase, filepath.FromSlash(fullRef))
+						if info, statErr := os.Stat(loosePath); statErr == nil && info.Mode().IsRegular() {
+							return branch, nil
+						}
+						if lookupPackedRefPureFS(refBase, fullRef) {
+							return branch, nil
+						}
+					}
+				}
+			}
+		}
+	}
+
 	res, err := RunGit(ctx, dir, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		return "", wrapGitErr("determine current branch", err, res.Stderr)
@@ -653,6 +710,55 @@ func HeadSHA(ctx context.Context, dir string) (string, error) {
 		return "", errors.New("resolve HEAD commit: empty OID")
 	}
 	return sha, nil
+}
+
+// BatchResolveRefs resolves multiple commit refs in a single `git rev-parse`
+// invocation (without --verify, which rejects multiple refs). Returns
+// (oids, true, nil) when all refs resolve to valid commit OIDs; (nil, false, nil)
+// on non-fatal misses or unexpected output so callers can fall back to per-ref
+// diagnostics; and a non-nil error on invalid refs, cancelled contexts, or
+// fatal git execution failures.
+func BatchResolveRefs(ctx context.Context, dir string, refs ...string) ([]string, bool, error) {
+	if len(refs) == 0 {
+		return nil, true, nil
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return nil, false, ctx.Err()
+	}
+	args := make([]string, 1, 1+len(refs))
+	args[0] = "rev-parse"
+	for _, r := range refs {
+		if err := ValidateGitRef(r); err != nil {
+			return nil, false, err
+		}
+		args = append(args, r+"^{commit}")
+	}
+
+	res, err := RunGit(ctx, dir, args...)
+	if err != nil {
+		if isFatalGitExecErr(ctx, res, err) {
+			return nil, false, fatalGitExecErr(ctx, "batch resolve commit refs", res, err)
+		}
+		return nil, false, nil
+	}
+
+	var lines []string
+	for _, rawLine := range strings.Split(res.Stdout, "\n") {
+		line := strings.TrimSpace(strings.TrimSuffix(rawLine, "\r"))
+		if line == "" {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) != len(refs) {
+		return nil, false, nil
+	}
+	for _, oid := range lines {
+		if !commitOIDHexRE.MatchString(oid) {
+			return nil, false, nil
+		}
+	}
+	return lines, true, nil
 }
 
 // ResolveCommitRef resolves ref to its full commit OID (40-hex SHA-1 or 64-hex

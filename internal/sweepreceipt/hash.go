@@ -272,17 +272,6 @@ type resolvedLiveGit struct {
 	caseInsensitive bool
 }
 
-func nonEmptyTrimmedLines(s string) []string {
-	raw := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
-	out := make([]string, 0, len(raw))
-	for _, line := range raw {
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			out = append(out, trimmed)
-		}
-	}
-	return out
-}
-
 func computeLiveGitHash(
 	ctx context.Context,
 	repoRoot, baseRef, headSHA string,
@@ -342,26 +331,24 @@ func computeLiveGitHashWithMeta(
 		baseSHA     string
 		batchedOK   bool
 	)
+	gitToplevel, err = gitutil.RepoRoot(ctx, resolvedRepo)
+	if err != nil {
+		return "", "", "", false, nil, err
+	}
 	if effectiveBase != "" {
-		batchRes, batchErr := gitutil.RunGit(ctx, resolvedRepo, "rev-parse", "--show-toplevel", headRef+"^{commit}", effectiveBase+"^{commit}")
-		if batchErr == nil {
-			lines := nonEmptyTrimmedLines(batchRes.Stdout)
-			if len(lines) == 3 && oidHexRE.MatchString(lines[1]) && oidHexRE.MatchString(lines[2]) {
-				gitToplevel = lines[0]
-				resolvedHeadSHA = lines[1]
-				baseSHA = lines[2]
-				batchedOK = true
+		oids, ok, batchErr := gitutil.BatchResolveRefs(ctx, gitToplevel, headRef, effectiveBase)
+		if batchErr != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return "", "", "", false, nil, ctxErr
 			}
-		} else if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", "", "", false, nil, ctxErr
+		} else if ok && len(oids) == 2 && oidHexRE.MatchString(oids[0]) && oidHexRE.MatchString(oids[1]) {
+			resolvedHeadSHA = oids[0]
+			baseSHA = oids[1]
+			batchedOK = true
 		}
 	}
 
 	if !batchedOK {
-		gitToplevel, err = gitutil.RepoRoot(ctx, resolvedRepo)
-		if err != nil {
-			return "", "", "", false, nil, err
-		}
 		if effectiveBase == "" {
 			inferred, inferErr := gitutil.InferDefaultBranch(ctx, gitToplevel)
 			if inferErr != nil {

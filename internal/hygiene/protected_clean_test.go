@@ -16,7 +16,7 @@ func TestCleanProtectedDirAndDiskUsage(t *testing.T) {
 	resolveOpts := config.ResolveOptions{HomeDir: home, Env: opts.Env}
 
 	// Create active branch and record approvals for active, default (main), and deleted branch.
-	testutil.RunGit(t, repo, "checkout", "-b", "feat/active")
+	testutil.SetBranchPureFS(t, repo, "feat/active")
 	activePath, _, err := sweepreceipt.GrantBranchProtectedApproval(repo, cfg.Mode, "feat/active", sweepreceipt.AllowActionProtectedFile, "active", resolveOpts, opts.Now)
 	if err != nil {
 		t.Fatal(err)

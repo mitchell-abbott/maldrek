@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 
@@ -38,15 +39,29 @@ func resolveSpecBranch(ctx context.Context, repoRoot, explicitBranch string) (st
 		}
 		return trimmed, nil
 	}
-	topRes, topErr := gitutil.RunGit(ctx, repoRoot, "rev-parse", "--show-toplevel")
-	if isGitExecFailure(ctx, topRes, topErr) {
+	topStr, topErr := gitutil.RepoRoot(ctx, repoRoot)
+	if topErr != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
+		if errors.Is(topErr, gitutil.ErrNotGitRepo) {
+			return "", fmt.Errorf("not a git repository; pass --branch <name> to specify a branch explicitly")
+		}
 		return "", fmt.Errorf("failed to execute git rev-parse --show-toplevel: %w", topErr)
 	}
-	if topErr != nil || strings.TrimSpace(topRes.Stdout) == "" {
+	if strings.TrimSpace(topStr) == "" {
 		return "", fmt.Errorf("not a git repository; pass --branch <name> to specify a branch explicitly")
+	}
+	if os.Getenv("GIT_DIR") == "" &&
+		os.Getenv("GIT_WORK_TREE") == "" &&
+		os.Getenv("GIT_COMMON_DIR") == "" &&
+		os.Getenv("GIT_CEILING_DIRECTORIES") == "" {
+		if _, pureBranch := gitutil.ResolveCurrentBranchPureFS(repoRoot); pureBranch != "" {
+			if err := sweepreceipt.ValidateBranchName(pureBranch); err != nil {
+				return "", err
+			}
+			return pureBranch, nil
+		}
 	}
 	symRes, symErr := gitutil.RunGit(ctx, repoRoot, "symbolic-ref", "--quiet", "--short", "HEAD")
 	if isGitExecFailure(ctx, symRes, symErr) {

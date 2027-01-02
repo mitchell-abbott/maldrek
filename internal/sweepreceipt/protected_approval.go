@@ -68,24 +68,7 @@ func protectedStoreDir(loc storeLocation) string {
 // subprocesses). Returns (gitRoot, "") on detached HEAD, non-branch refs, or
 // invalid branch names, and ("", "") outside a git repository.
 func ResolveCurrentBranchPureFS(repoRoot string) (gitRoot, branch string) {
-	gitRoots := gitutil.ResolveGitControlDirsPureFS(repoRoot)
-	if strings.TrimSpace(gitRoots.GitRoot) == "" || strings.TrimSpace(gitRoots.GitDir) == "" {
-		return "", ""
-	}
-	headLine, ok := gitutil.ReadBoundedGitPointerLine(gitRoots.GitDir, "HEAD")
-	if !ok || len(headLine) < 4 || !strings.EqualFold(headLine[:4], "ref:") {
-		return gitRoots.GitRoot, ""
-	}
-	target := strings.TrimLeft(headLine[4:], " \t")
-	const headsPrefix = "refs/heads/"
-	if !strings.HasPrefix(target, headsPrefix) {
-		return gitRoots.GitRoot, ""
-	}
-	branchName := strings.TrimRight(target[len(headsPrefix):], " \t")
-	if branchName == "" || gitutil.ValidateGitRef(branchName) != nil {
-		return gitRoots.GitRoot, ""
-	}
-	return gitRoots.GitRoot, branchName
+	return gitutil.ResolveCurrentBranchPureFS(repoRoot)
 }
 
 func branchNamesEqual(a, b string) bool {

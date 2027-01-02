@@ -39,7 +39,7 @@ func strPtr(s string) *string {
 	return &s
 }
 
-func mustWriteFile(t *testing.T, p, content string) {
+func mustWriteFile(t testing.TB, p, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatalf("mkdir %s: %v", filepath.Dir(p), err)
@@ -171,14 +171,20 @@ func setupHealthyRepo(t *testing.T, withSpecialist, requireTestsDocParity bool) 
 	}
 
 	repo = filepath.Join(tmp, "repo")
-	if _, err := installer.InitRepo(context.Background(), repo, installer.InitOptions{
-		RequireTestsDocParity: &requireTestsDocParity,
-	}); err != nil {
-		t.Fatalf("InitRepo: %v", err)
-	}
-	mustWriteFile(t, filepath.Join(repo, "tests", "test_ok.py"), "def test_ok():\n    assert True\n")
-	mustWriteFile(t, filepath.Join(repo, "docs", "tests.md"), "# Tests\n\n## Core\n\n### tests/test_ok.py\n\n- test_ok: Always ok.\n")
-	initGitRepo(t, repo, "feat/demo", "main")
+	cacheKey := fmt.Sprintf("doctor-healthy-parity-%t", requireTestsDocParity)
+	testutil.CloneSeededGitRepo(t, repo, cacheKey, "main", func(t testing.TB, r string) {
+		parity := requireTestsDocParity
+		if _, err := installer.InitRepo(context.Background(), r, installer.InitOptions{
+			RequireTestsDocParity: &parity,
+		}); err != nil {
+			t.Fatalf("InitRepo: %v", err)
+		}
+		mustWriteFile(t, filepath.Join(r, "tests", "test_ok.py"), "def test_ok():\n    assert True\n")
+		mustWriteFile(t, filepath.Join(r, "docs", "tests.md"), "# Tests\n\n## Core\n\n### tests/test_ok.py\n\n- test_ok: Always ok.\n")
+		testutil.RunGit(t, r, "add", ".")
+		testutil.RunGit(t, r, "commit", "-m", "initial")
+	})
+	testutil.SetBranchPureFS(t, repo, "feat/demo")
 	return kit, home, repo
 }
 

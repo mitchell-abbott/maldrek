@@ -1046,11 +1046,11 @@ func resolveRepoAndGitRoot(ctx context.Context, repoRoot string) (root, gitTople
 		return "", "", "", "", false, err
 	}
 
-	topRes, topErr := gitutil.RunGit(ctx, root, "rev-parse", "--show-toplevel")
-	if topErr != nil || strings.TrimSpace(topRes.Stdout) == "" {
+	toplevelStr, topErr := gitutil.RepoRoot(ctx, root)
+	if topErr != nil || strings.TrimSpace(toplevelStr) == "" {
 		return "", "", "", "", false, &SweepPrepError{Msg: "not a git repository", Err: topErr}
 	}
-	toplevelStr := strings.TrimSpace(topRes.Stdout)
+	toplevelStr = strings.TrimSpace(toplevelStr)
 	gitToplevel, err = filepath.EvalSymlinks(toplevelStr)
 	if err != nil {
 		return "", "", "", "", false, &SweepPrepError{
@@ -2768,63 +2768,86 @@ func resolveSweepGitState(
 	effectiveBase string,
 	prevSHA *string,
 ) (sweepGitState, error) {
-	headRes, headErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-	headSHA := strings.TrimSpace(headRes.Stdout)
-	if headErr != nil || headSHA == "" {
-		return sweepGitState{}, &SweepPrepError{Msg: "HEAD has no commits yet", Err: headErr}
-	}
-	if !oidHexRE.MatchString(headSHA) {
-		return sweepGitState{}, &SweepPrepError{Msg: fmt.Sprintf("unexpected HEAD commit OID: %s", checkbar.PythonReprString(headSHA))}
-	}
-
-	baseRes, baseErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
-	baseSHA := strings.TrimSpace(baseRes.Stdout)
-	if baseErr != nil || baseSHA == "" {
-		return sweepGitState{}, &SweepPrepError{
-			Msg: fmt.Sprintf("base ref %s could not be resolved; pass --base <ref>", checkbar.PythonReprString(effectiveBase)),
-			Err: baseErr,
-		}
-	}
-	if !oidHexRE.MatchString(baseSHA) {
-		return sweepGitState{}, &SweepPrepError{
-			Msg: fmt.Sprintf("unexpected base commit OID for %s: %s", checkbar.PythonReprString(effectiveBase), checkbar.PythonReprString(baseSHA)),
-		}
-	}
-
-	var resolvedPrevSHA *string
+	var (
+		headSHA         string
+		baseSHA         string
+		resolvedPrevSHA *string
+		validatedPrev   string
+		batchedOK       bool
+	)
 	if prevSHA != nil {
-		validatedPrev, perr := validateBaseRef(*prevSHA, "prev sha")
+		var perr error
+		validatedPrev, perr = validateBaseRef(*prevSHA, "prev sha")
 		if perr != nil {
 			return sweepGitState{}, perr
 		}
-		prevRes, prevErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", validatedPrev+"^{commit}")
-		prevOID := strings.TrimSpace(prevRes.Stdout)
-		if prevErr != nil || prevOID == "" {
-			return sweepGitState{}, &SweepPrepError{
-				Msg: fmt.Sprintf("prev ref %s could not be resolved to a commit", checkbar.PythonReprString(validatedPrev)),
-				Err: prevErr,
-			}
+		if oids, ok, batchErr := gitutil.BatchResolveRefs(ctx, gitToplevel, "HEAD", effectiveBase, validatedPrev); batchErr == nil && ok && len(oids) == 3 && oidHexRE.MatchString(oids[0]) && oidHexRE.MatchString(oids[1]) && oidHexRE.MatchString(oids[2]) {
+			headSHA = oids[0]
+			baseSHA = oids[1]
+			prevOID := oids[2]
+			resolvedPrevSHA = &prevOID
+			batchedOK = true
 		}
-		if !oidHexRE.MatchString(prevOID) {
-			return sweepGitState{}, &SweepPrepError{
-				Msg: fmt.Sprintf("unexpected prev commit OID for %s: %s", checkbar.PythonReprString(validatedPrev), checkbar.PythonReprString(prevOID)),
-			}
+	} else {
+		if oids, ok, batchErr := gitutil.BatchResolveRefs(ctx, gitToplevel, "HEAD", effectiveBase); batchErr == nil && ok && len(oids) == 2 && oidHexRE.MatchString(oids[0]) && oidHexRE.MatchString(oids[1]) {
+			headSHA = oids[0]
+			baseSHA = oids[1]
+			batchedOK = true
 		}
-		resolvedPrevSHA = &prevOID
 	}
 
-	branchRes, branchErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--abbrev-ref", "HEAD")
-	if branchErr != nil && (ctx.Err() != nil || branchRes.ExitCode < 0 || errors.Is(branchErr, exec.ErrNotFound) || errors.Is(branchErr, gitutil.ErrOutputTooLarge)) {
-		return sweepGitState{}, &SweepPrepError{
-			Msg: fmt.Sprintf("unable to determine current branch: %s", gitutil.FormatGitErrDetail(branchErr, branchRes.Stderr)),
-			Err: branchErr,
+	if !batchedOK {
+		headRes, headErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+		headSHA = strings.TrimSpace(headRes.Stdout)
+		if headErr != nil || headSHA == "" {
+			return sweepGitState{}, &SweepPrepError{Msg: "HEAD has no commits yet", Err: headErr}
+		}
+		if !oidHexRE.MatchString(headSHA) {
+			return sweepGitState{}, &SweepPrepError{Msg: fmt.Sprintf("unexpected HEAD commit OID: %s", checkbar.PythonReprString(headSHA))}
+		}
+
+		baseRes, baseErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
+		baseSHA = strings.TrimSpace(baseRes.Stdout)
+		if baseErr != nil || baseSHA == "" {
+			return sweepGitState{}, &SweepPrepError{
+				Msg: fmt.Sprintf("base ref %s could not be resolved; pass --base <ref>", checkbar.PythonReprString(effectiveBase)),
+				Err: baseErr,
+			}
+		}
+		if !oidHexRE.MatchString(baseSHA) {
+			return sweepGitState{}, &SweepPrepError{
+				Msg: fmt.Sprintf("unexpected base commit OID for %s: %s", checkbar.PythonReprString(effectiveBase), checkbar.PythonReprString(baseSHA)),
+			}
+		}
+
+		if prevSHA != nil {
+			prevRes, prevErr := gitutil.RunGit(ctx, gitToplevel, "rev-parse", "--verify", "--quiet", validatedPrev+"^{commit}")
+			prevOID := strings.TrimSpace(prevRes.Stdout)
+			if prevErr != nil || prevOID == "" {
+				return sweepGitState{}, &SweepPrepError{
+					Msg: fmt.Sprintf("prev ref %s could not be resolved to a commit", checkbar.PythonReprString(validatedPrev)),
+					Err: prevErr,
+				}
+			}
+			if !oidHexRE.MatchString(prevOID) {
+				return sweepGitState{}, &SweepPrepError{
+					Msg: fmt.Sprintf("unexpected prev commit OID for %s: %s", checkbar.PythonReprString(validatedPrev), checkbar.PythonReprString(prevOID)),
+				}
+			}
+			resolvedPrevSHA = &prevOID
 		}
 	}
+
 	branch := "HEAD"
-	if branchErr == nil {
-		if b := strings.TrimSpace(branchRes.Stdout); b != "" {
-			branch = b
+	if b, branchErr := gitutil.CurrentBranch(ctx, gitToplevel); branchErr != nil {
+		if ctx.Err() != nil || errors.Is(branchErr, exec.ErrNotFound) || errors.Is(branchErr, gitutil.ErrOutputTooLarge) {
+			return sweepGitState{}, &SweepPrepError{
+				Msg: fmt.Sprintf("unable to determine current branch: %s", prescreens.RedactSecretsInText(branchErr.Error())),
+				Err: branchErr,
+			}
 		}
+	} else if strings.TrimSpace(b) != "" {
+		branch = strings.TrimSpace(b)
 	}
 
 	var mergeBase *string
