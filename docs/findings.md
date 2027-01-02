@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `perf/ci-speedup-and-active-guardrails` | — | Completed (Jan 1, 2027, 7:13 PM CST) | CI speedup, production git preamble batching, pure-FS test fixtures, expanded AST guardrails, and dependabot skip-changelog labels cleared Round 2 7-pass frozen sweep (code-review, security-audit 0/0/0/0, performance-audit 0/0/0/0, refactoring, verifier, release-manager, distinct triage 0 kept) |
+| `feat/structural-stack-manifest-hash` | — | Completed (Jan 1, 2027, 8:00 PM CST) | Round 1 frozen 7-pass sweep clean (0 kept findings, 0/0/0/0 security/docs-clarity) on canonical structural stack_manifest_hash. |
 
 ## Active Branch Steps & Kept Findings
 
@@ -80,6 +80,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Merged (CT) | Merge Commit | Summary |
 | --- | --- | --- | --- | --- |
+| `feat/structural-stack-manifest-hash` | — | Jan 1, 2027, 8:00 PM CST | — | Round 1 frozen 7-pass sweep clean (0 kept findings, 0/0/0/0 security/docs-clarity) on canonical structural stack_manifest_hash. |
 | `perf/ci-speedup-and-active-guardrails` | — | Jan 1, 2027, 7:13 PM CST | — | CI speedup, production git preamble batching, pure-FS test fixtures, expanded AST guardrails, and dependabot skip-changelog labels cleared Round 2 7-pass frozen sweep (code-review, security-audit 0/0/0/0, performance-audit 0/0/0/0, refactoring, verifier, release-manager, distinct triage 0 kept) |
 | `dependabot/go_modules/release/next/go-dependencies-36f1aac627` | — | Jan 1, 2027, 5:57 PM CST | — | PR #554 Dependabot Go dependency bump (doublestar/v4 v4.10.9, pflag v1.1.0) and 19/19 specialist stack_manifest_hash metadata sync cleared frozen sweep (code-review, security-audit 0/0/0/0, independent triage 0 kept) |
 | `fix/ci-concurrency-and-workflow-friction` | Jan 1, 2027, 4:26 PM CST | Jan 1, 2027, 5:19 PM CST | — | Round 3 8-pass sweep clean (0 kept findings; 0 Critical/High/Medium/Low) on HEAD ab380bc: eliminated CI multi-label concurrency race, clarified agent-runnable workflow confirm, fixed S10 exempt nits flag/glob parity, removed prose owner wording across PR surfaces, and closed check-docs-parity + docs-clarity Reader-First Voice gap. |
