@@ -314,7 +314,7 @@ func checkGitHubWorkflowText(wfName, text, pinnedCheckoutSHA string) []string {
 			violations = append(violations, fmt.Sprintf("%s:%d (job %s): missing `timeout-minutes:`", wfName, job.startLine, job.name))
 		}
 		if job.hasJobIf {
-			if (wfName == "ci.yml" && job.name == "go-test") || (wfName == "pr-target-branch.yml" && job.name == "check-target-branch") {
+			if (wfName == "ci.yml" && (job.name == "go-test" || job.name == "go-test-windows-shard")) || (wfName == "pr-target-branch.yml" && job.name == "check-target-branch") {
 				violations = append(violations, fmt.Sprintf("%s:%d (job %s): job-level `if:` is forbidden on required gate job", wfName, job.jobIfLine, job.name))
 			}
 		}
@@ -396,6 +396,15 @@ func TestRepoGitHubWorkflowsSecurityContract(t *testing.T) {
 			"actionlint",
 			"[System.Management.Automation.Language.Parser]::ParseFile",
 			"timeout 10m",
+			"go-test-windows-shard",
+			"shard: [cli, core]",
+			"go-test-windows:",
+			"name: go-test (windows-latest)",
+			"sh.exe",
+			"bash.exe",
+			"needs.go-test-windows-shard.result",
+			"180s",
+			"300s",
 		},
 		"release.yml": {
 			"check-bar",
@@ -482,6 +491,12 @@ func verifyWorkflowParserSelfChecks(t *testing.T) {
 				name:       "ci_job_if_before_steps",
 				wfName:     "ci.yml",
 				yaml:       "permissions: { contents: read }\njobs:\n  go-test:\n    if: github.event.action != 'labeled'\n    timeout-minutes: 5\n    steps:\n      - run: echo ok\n",
+				wantSubstr: "job-level `if:` is forbidden",
+			},
+			{
+				name:       "ci_windows_shard_job_if_before_steps",
+				wfName:     "ci.yml",
+				yaml:       "permissions: { contents: read }\njobs:\n  go-test-windows-shard:\n    if: github.event.action != 'labeled'\n    timeout-minutes: 5\n    steps:\n      - run: echo ok\n",
 				wantSubstr: "job-level `if:` is forbidden",
 			},
 			{
@@ -634,8 +649,7 @@ func TestGoModMinimalDependencyContract(t *testing.T) {
 //   - Operational errors under `--json` return exit code 1 with a single-line
 //     JSON object `{"ok":false,"error":"..."}` across every `--json` subcommand.
 func TestAllCLISubcommandsErrorEnvelopeAndExitCodes(t *testing.T) {
-	// Not parallel: isolates process home/XDG/MALDREK_ROOT env vars so
-	// operational-error invocations never touch real host config or cache.
+	t.Parallel()
 	home := filepath.Join(t.TempDir(), "cli-contract-home-sentinel")
 	xdgCfg := filepath.Join(home, ".config")
 	localData := filepath.Join(home, ".local")
@@ -646,14 +660,16 @@ func TestAllCLISubcommandsErrorEnvelopeAndExitCodes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("XDG_CONFIG_HOME", xdgCfg)
-	t.Setenv("APPDATA", xdgCfg)
-	t.Setenv("LOCALAPPDATA", localData)
-	t.Setenv("XDG_CACHE_HOME", xdgCache)
-	t.Setenv("XDG_STATE_HOME", xdgState)
-	t.Setenv("MALDREK_ROOT", "")
+	env := map[string]string{
+		"HOME":            home,
+		"USERPROFILE":     home,
+		"XDG_CONFIG_HOME": xdgCfg,
+		"APPDATA":         xdgCfg,
+		"LOCALAPPDATA":    localData,
+		"XDG_CACHE_HOME":  xdgCache,
+		"XDG_STATE_HOME":  xdgState,
+		"MALDREK_ROOT":    "",
+	}
 
 	// Fixture paths inside t.TempDir() for triggering deterministic operational
 	// errors without ever mutating the live repository.
@@ -779,9 +795,12 @@ func TestAllCLISubcommandsErrorEnvelopeAndExitCodes(t *testing.T) {
 
 		// 1. Every subcommand MUST return exit code 2 for an unknown flag.
 		t.Run("invalid_flag/"+strings.ReplaceAll(fullPath, " ", "_"), func(t *testing.T) {
+			t.Parallel()
 			var out, errBuf bytes.Buffer
+			app := cli.NewApp(&out, &errBuf)
+			app.Env = env
 			args := append(append([]string(nil), cmdTokens...), "--definitely-invalid-contract-flag")
-			code := cli.NewApp(&out, &errBuf).Execute(args)
+			code := app.Execute(args)
 			if code != 2 {
 				t.Errorf("%q with unknown flag returned exit %d, want 2 (stdout=%q stderr=%q)", fullPath, code, out.String(), errBuf.String())
 			}
@@ -797,9 +816,12 @@ func TestAllCLISubcommandsErrorEnvelopeAndExitCodes(t *testing.T) {
 		}
 		if infallibleJSONListCommands[fullPath] {
 			t.Run("json_infallible_ok/"+strings.ReplaceAll(fullPath, " ", "_"), func(t *testing.T) {
+				t.Parallel()
 				var out, errBuf bytes.Buffer
+				app := cli.NewApp(&out, &errBuf)
+				app.Env = env
 				args := append(append([]string(nil), cmdTokens...), "--json")
-				code := cli.NewApp(&out, &errBuf).Execute(args)
+				code := app.Execute(args)
 				if code != 0 {
 					t.Fatalf("%q with --json returned exit %d, want 0 (stdout=%q stderr=%q)", fullPath, code, out.String(), errBuf.String())
 				}
@@ -825,9 +847,12 @@ func TestAllCLISubcommandsErrorEnvelopeAndExitCodes(t *testing.T) {
 			extraArgs = []string{"--json", missingRepo}
 		}
 		t.Run("json_op_error/"+strings.ReplaceAll(fullPath, " ", "_"), func(t *testing.T) {
+			t.Parallel()
 			var out, errBuf bytes.Buffer
+			app := cli.NewApp(&out, &errBuf)
+			app.Env = env
 			args := append(append([]string(nil), cmdTokens...), extraArgs...)
-			code := cli.NewApp(&out, &errBuf).Execute(args)
+			code := app.Execute(args)
 			if code != 1 {
 				t.Fatalf("%q operational error with --json returned exit %d, want 1 (args=%v stdout=%q stderr=%q)", fullPath, code, args, out.String(), errBuf.String())
 			}
@@ -917,7 +942,7 @@ func TestLiveRepoSpecialistsValidAndFresh(t *testing.T) {
 // TestTestHygieneASTContract AST-walks every `*_test.go` file across the
 // repository to enforce deterministic, race-free test hygiene:
 //   - No test function (or enclosing test + subtest) may combine `t.Parallel()`
-//     with `t.Setenv()` or `os.Chdir()`.
+//     with `t.Setenv()`, `t.Chdir()`, or `os.Chdir()`.
 //   - No `time.Sleep` in unit tests outside an explicitly allowlisted set of
 //     real subprocess process-group kill-timeout tests.
 func TestTestHygieneASTContract(t *testing.T) {
@@ -975,6 +1000,7 @@ func TestTestHygieneASTContract(t *testing.T) {
 				parallelLine int
 				setenvLine   int
 				chdirLine    int
+				chdirKind    string
 				subtests     []*scopeStats
 			}
 			var analyzeScope func(body *ast.BlockStmt) *scopeStats
@@ -997,10 +1023,16 @@ func TestTestHygieneASTContract(t *testing.T) {
 								if imports[id.Name] == "os" && sel.Sel.Name == "Chdir" {
 									if st.chdirLine == 0 {
 										st.chdirLine = pos.Line
+										st.chdirKind = "os.Chdir"
 									}
 								}
 							}
 							switch sel.Sel.Name {
+							case "Chdir":
+								if len(x.Args) == 1 && st.chdirLine == 0 {
+									st.chdirLine = pos.Line
+									st.chdirKind = "t.Chdir"
+								}
 							case "Parallel":
 								if len(x.Args) == 0 && st.parallelLine == 0 {
 									st.parallelLine = pos.Line
@@ -1061,7 +1093,10 @@ func TestTestHygieneASTContract(t *testing.T) {
 				mutKind := "t.Setenv"
 				if s.chdirLine != 0 && (mutLine == 0 || s.chdirLine < mutLine) {
 					mutLine = s.chdirLine
-					mutKind = "os.Chdir"
+					mutKind = s.chdirKind
+					if mutKind == "" {
+						mutKind = "os.Chdir"
+					}
 				}
 				// Conflict within same scope.
 				if s.parallelLine != 0 && mutLine != 0 {

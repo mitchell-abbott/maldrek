@@ -48,6 +48,7 @@ func (a *App) newCheckBarCommand() *cobra.Command {
 				StagedOnly:        staged,
 				IncludePrescreens: checkbar.Bool(!noPrescreens),
 				HomeDir:           homeDir,
+				Env:               a.envMap(),
 			}
 			applyChangedFlag(cmd.Flags(), "base", baseFlag, &opts.BaseRef)
 

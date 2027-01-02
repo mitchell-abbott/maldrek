@@ -497,19 +497,15 @@ func TestAddNitProjectGlobalExcludedValidationAndSymlinks(t *testing.T) {
 		t.Fatalf("expected NUL error, got %v", err)
 	}
 
-	// 5. Control / Unicode line-break / BiDi sanitization in note, location, and auto-detected branch.
-	prevHook := detectGitBranchHook
-	detectGitBranchHook = func(context.Context, string) string {
-		return "feat/auto\u2028branch\u202ename"
-	}
+	// 5. Control / Unicode line-break / BiDi sanitization in note, location, and branch.
 	ctrlRes, err := AddNit(ctx, repo, AddNitOptions{
 		Category: "security",
 		Location: "src/a\x1cb\u2029c\u202e.py",
 		Note:     "Line1\x1cLine2\x1dLine3\x1eLine4\u2028Line5\u2029End\u202e\x07",
+		Branch:   strPtr("feat/auto\u2028branch\u202ename"),
 		HomeDir:  home,
 		Now:      &fixedNow,
 	})
-	detectGitBranchHook = prevHook
 	if err != nil {
 		t.Fatalf("AddNit control chars: %v", err)
 	}

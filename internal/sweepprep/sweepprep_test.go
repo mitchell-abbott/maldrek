@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1960,7 +1961,14 @@ func TestBaselineCrossChunkSkillMatchCacheParity(t *testing.T) {
 // deterministic >16 KiB output with secrets straddling the 16 KiB tail boundary.
 func TestSweepPrepHelperEmitBoundarySecrets(t *testing.T) {
 	t.Parallel()
-	mode := os.Getenv("STEWARDKIT_TEST_EMIT_BOUNDARY_MODE")
+	const argPrefix = "emit-boundary-mode:"
+	var mode string
+	for _, a := range flag.Args() {
+		if after, ok := strings.CutPrefix(a, argPrefix); ok {
+			mode = after
+			break
+		}
+	}
 	if mode == "" {
 		return
 	}
@@ -2040,23 +2048,20 @@ func TestSweepPrepHelperEmitBoundarySecrets(t *testing.T) {
 }
 
 func TestRunOptInTestsRedactsSecretsAcross16KiBTailBoundary(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatalf("os.Executable: %v", err)
 	}
-	home, repo := initProjectRepo(t, t.TempDir(), nil)
-	writeFile(t, filepath.Join(repo, "src", "app.py"), "def greet() -> str:\n    return 'boundary'\n")
+	seedHome, seedRepo := initProjectRepo(t, t.TempDir(), nil)
+	writeFile(t, filepath.Join(seedRepo, "src", "app.py"), "def greet() -> str:\n    return 'boundary'\n")
+	runGitTest(t, seedRepo, "add", "-A")
+	runGitTest(t, seedRepo, "commit", "-m", "add boundary secret fixture")
 
-	cfg, err := config.Load(context.Background(), repo, config.LoadOptions{HomeDir: home})
+	baseCfg, err := config.Load(context.Background(), seedRepo, config.LoadOptions{HomeDir: seedHome})
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
 	}
-	cfg.Tests.Command = []string{exe, "-test.run=^TestSweepPrepHelperEmitBoundarySecrets$"}
-	if _, err := config.WriteConfig(repo, cfg, false); err != nil {
-		t.Fatalf("WriteConfig: %v", err)
-	}
-	runGitTest(t, repo, "add", "-A")
-	runGitTest(t, repo, "commit", "-m", "configure boundary secret test command")
 
 	pat := "ghp_" + strings.Repeat("Z9y8X7w6V5", 4)
 	pemSecretFragment := "SecretKeyBody99"
@@ -2091,10 +2096,26 @@ func TestRunOptInTestsRedactsSecretsAcross16KiBTailBoundary(t *testing.T) {
 	}
 
 	for _, tc := range cases {
+		tc := tc
 		t.Run(tc.mode, func(t *testing.T) {
-			t.Setenv("STEWARDKIT_TEST_EMIT_BOUNDARY_MODE", tc.mode)
-			rep, err := PrepareSweep(context.Background(), repo, SweepOptions{
-				HomeDir:     home,
+			t.Parallel()
+			subTmp := t.TempDir()
+			caseHome := filepath.Join(subTmp, "home")
+			caseRepo := filepath.Join(subTmp, "repo")
+			if err := os.MkdirAll(caseHome, 0o755); err != nil {
+				t.Fatalf("mkdir home: %v", err)
+			}
+			testutil.CopyRepoDir(t, seedRepo, caseRepo)
+			cfgCopy := *baseCfg
+			cfgCopy.Tests.Command = []string{exe, "-test.run=^TestSweepPrepHelperEmitBoundarySecrets$", "--", "emit-boundary-mode:" + tc.mode}
+			if _, err := config.WriteConfig(caseRepo, &cfgCopy, false); err != nil {
+				t.Fatalf("WriteConfig: %v", err)
+			}
+			runGitTest(t, caseRepo, "add", ".maldrek.toml")
+			runGitTest(t, caseRepo, "commit", "-m", "configure boundary secret test command")
+
+			rep, err := PrepareSweep(context.Background(), caseRepo, SweepOptions{
+				HomeDir:     caseHome,
 				DiskUsageFn: ampleDisk,
 				RunTests:    true,
 			})
@@ -3840,6 +3861,7 @@ func redundantFlag(x int) bool {
 
 	// 1. Diff-scoped --simplify (OwnerCheckinRequired = false)
 	t.Run("diff_scoped_simplify", func(t *testing.T) {
+		t.Parallel()
 		rep, err := PrepareSweep(context.Background(), repo, SweepOptions{
 			Simplify:    true,
 			HomeDir:     home,
@@ -3902,6 +3924,7 @@ func redundantFlag(x int) bool {
 
 	// 2. Scoped --simplify --scope <paths> (OwnerCheckinRequired = true)
 	t.Run("paths_scoped_simplify", func(t *testing.T) {
+		t.Parallel()
 		rep, err := PrepareSweep(context.Background(), repo, SweepOptions{
 			Simplify:    true,
 			ScopePaths:  []string{"pkg/calc"},
@@ -3944,6 +3967,7 @@ func redundantFlag(x int) bool {
 
 	// 3. Baseline --simplify --baseline (OwnerCheckinRequired = true)
 	t.Run("baseline_simplify", func(t *testing.T) {
+		t.Parallel()
 		rep, err := PrepareBaselineSweep(context.Background(), repo, BaselineOptions{
 			Simplify:    true,
 			HomeDir:     home,
@@ -4001,6 +4025,7 @@ func redundantFlag(x int) bool {
 
 	// 4. Fail-closed mutual-exclusion & scope validation errors.
 	t.Run("mutual_exclusion_and_bad_scope_fail_closed", func(t *testing.T) {
+		t.Parallel()
 		if _, err := PrepareSweep(context.Background(), repo, SweepOptions{ScopePaths: []string{"pkg/calc"}}); err == nil {
 			t.Errorf("--scope without --simplify must fail closed")
 		}
@@ -4056,6 +4081,7 @@ func redundantFlag(x int) bool {
 
 	// 6. Round 2 S3-R1-7 & S3-R1-10: Secret redaction in paths/symbols/ScopePaths and safe RenderHandoffBundle SimplifyScope rendering.
 	t.Run("secret_in_paths_symbols_and_adversarial_simplify_scope_rendering", func(t *testing.T) {
+		t.Parallel()
 		secPath := "pkg/secret_" + secret + ".go"
 		secSym := "fn_" + secret
 		rawSimp := &simplify.SimplifyReport{
@@ -4173,6 +4199,7 @@ func redundantFlag(x int) bool {
 	// for PrepareSweep(Simplify), PrepareSweep(Simplify + ScopePaths), PrepareBaselineSweep(Simplify),
 	// and RenderPreCommitBundle with IncludeSkills enabled.
 	t.Run("r2_3_secret_paths", func(t *testing.T) {
+		t.Parallel()
 		secFrag := "K7m8N9p0Q1"
 		secTok := "ghp_" + strings.Repeat(secFrag, 4)
 		secTmp := t.TempDir()
@@ -8143,6 +8170,7 @@ func TestSweepPrepUserConfigMaskedEnv(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("XDG_CONFIG_HOME masking check is POSIX-only")
 	}
+	t.Parallel()
 	home, repo := initProjectRepo(t, t.TempDir(), nil)
 	writeFile(t, filepath.Join(repo, "pkg", "worker.go"), "package pkg\nfunc Work() int { return 1 }\n")
 	runGitTest(t, repo, "add", "pkg/worker.go")
@@ -8152,11 +8180,15 @@ func TestSweepPrepUserConfigMaskedEnv(t *testing.T) {
 	if err := os.MkdirAll(maskedXDG, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", maskedXDG)
+	maskedEnv := map[string]string{
+		"HOME":            home,
+		"XDG_CONFIG_HOME": maskedXDG,
+	}
 
 	noSkills := false
 	baseRep, err := PrepareBaselineSweep(context.Background(), repo, BaselineOptions{
+		HomeDir:     home,
+		Env:         maskedEnv,
 		SkipChecks:  true,
 		DiskUsageFn: ampleDisk,
 	})
@@ -8168,6 +8200,8 @@ func TestSweepPrepUserConfigMaskedEnv(t *testing.T) {
 	}
 
 	baseNoSkillsRep, err := PrepareBaselineSweep(context.Background(), repo, BaselineOptions{
+		HomeDir:       home,
+		Env:           maskedEnv,
 		SkipChecks:    true,
 		IncludeSkills: &noSkills,
 		DiskUsageFn:   ampleDisk,
@@ -8181,6 +8215,8 @@ func TestSweepPrepUserConfigMaskedEnv(t *testing.T) {
 	}
 
 	simpRep, err := prepareSimplifyScopeSweep(context.Background(), repo, SweepOptions{
+		HomeDir:     home,
+		Env:         maskedEnv,
 		SkipChecks:  true,
 		Simplify:    true,
 		ScopePaths:  []string{"pkg/worker.go"},
@@ -8194,6 +8230,8 @@ func TestSweepPrepUserConfigMaskedEnv(t *testing.T) {
 	}
 
 	simpNoSkillsRep, err := prepareSimplifyScopeSweep(context.Background(), repo, SweepOptions{
+		HomeDir:       home,
+		Env:           maskedEnv,
 		SkipChecks:    true,
 		Simplify:      true,
 		ScopePaths:    []string{"pkg/worker.go"},
@@ -10546,6 +10584,7 @@ func TestPreCommitBlockedRenameAndCopyExcludeBothEndpoints(t *testing.T) {
 	matcher := gitutil.CompileBlockedStagedGlobs([]string{".env"})
 
 	t.Run("unit_rename_and_copy_exclude_both_endpoints", func(t *testing.T) {
+		t.Parallel()
 		raw := "R100\x00.env\x00config.txt\x00C095\x00.env\x00copied.txt\x00"
 		rev, _, blockedRel, excl, trackedRev, blockedExcl := parsePreCommitTrackedNameStatusZ(
 			raw, "", nil, matcher, false,
@@ -10570,6 +10609,7 @@ func TestPreCommitBlockedRenameAndCopyExcludeBothEndpoints(t *testing.T) {
 	})
 
 	t.Run("git_mv_blocked_to_nonblocked", func(t *testing.T) {
+		t.Parallel()
 		home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
 			cfg.Git.BlockedStagedGlobs = []string{".env"}
 		})
@@ -10595,6 +10635,7 @@ func TestPreCommitBlockedRenameAndCopyExcludeBothEndpoints(t *testing.T) {
 	})
 
 	t.Run("staged_git_mv_with_heavy_worktree_edits", func(t *testing.T) {
+		t.Parallel()
 		home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
 			cfg.Git.BlockedStagedGlobs = []string{".env"}
 		})
@@ -10623,6 +10664,7 @@ func TestPreCommitBlockedRenameAndCopyExcludeBothEndpoints(t *testing.T) {
 	})
 
 	t.Run("unborn_head_excludes_blocked_paired_target_in_divergent_diff", func(t *testing.T) {
+		t.Parallel()
 		repo := t.TempDir()
 		testutil.CloneGitRepo(t, repo, "main")
 		writeFile(t, filepath.Join(repo, "config.txt"), "INITIAL=clean\n")
@@ -10658,6 +10700,7 @@ func TestPreCommitBlockedRenameAndCopyExcludeBothEndpoints(t *testing.T) {
 	})
 
 	t.Run("cross_boundary_exempt_to_nonexempt_rename_preserves_diff", func(t *testing.T) {
+		t.Parallel()
 		home, repo := initProjectRepo(t, t.TempDir(), nil)
 		baseNote := "# Note\n\nline one shared content\nline two shared content\nline three shared content\nline four shared content\n"
 		editedNote := "# Note\n\nline one shared content\nline two shared content\nline three shared content\nline four shared content\nstaged edit\n"
@@ -10689,6 +10732,7 @@ func TestPreCommitBlockedRenameAndCopyExcludeBothEndpoints(t *testing.T) {
 	})
 
 	t.Run("head_to_worktree_blocked_rename_with_staged_target", func(t *testing.T) {
+		t.Parallel()
 		home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
 			cfg.Git.BlockedStagedGlobs = []string{".env"}
 		})
@@ -10717,7 +10761,9 @@ func TestPreCommitBlockedRenameAndCopyExcludeBothEndpoints(t *testing.T) {
 	})
 
 	t.Run("blocked_rename_involving_exempt_path_both_directions", func(t *testing.T) {
+		t.Parallel()
 		t.Run("head_to_worktree_with_staged_exempt_target", func(t *testing.T) {
+			t.Parallel()
 			home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
 				cfg.Git.BlockedStagedGlobs = []string{".env"}
 			})
@@ -10747,6 +10793,7 @@ func TestPreCommitBlockedRenameAndCopyExcludeBothEndpoints(t *testing.T) {
 		})
 
 		t.Run("staged_git_mv_to_exempt_with_heavy_worktree_edit", func(t *testing.T) {
+			t.Parallel()
 			home, repo := initProjectRepo(t, t.TempDir(), func(cfg *config.Config) {
 				cfg.Git.BlockedStagedGlobs = []string{".env"}
 			})

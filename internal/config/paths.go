@@ -25,35 +25,75 @@ type ResolveOptions struct {
 	Platform string
 }
 
-// ExpandUser expands a leading "~" or "~/" / "~\" against the current user's home directory.
-func ExpandUser(p string) (string, error) {
+func lookupEnvHome(env map[string]string, plat string) string {
+	if fsutil.IsWindowsPlatform(plat) {
+		if up := strings.TrimSpace(env["USERPROFILE"]); up != "" {
+			return up
+		}
+	}
+	if h := strings.TrimSpace(env["HOME"]); h != "" {
+		return h
+	}
+	if fsutil.IsWindowsPlatform(plat) {
+		drive := strings.TrimSpace(env["HOMEDRIVE"])
+		pathPart := strings.TrimSpace(env["HOMEPATH"])
+		if drive != "" && pathPart != "" {
+			return drive + pathPart
+		}
+	}
+	return ""
+}
+
+// ExpandUserWithEnv expands a leading "~" or "~/" / "~\" against env when env != nil
+// (preferring USERPROFILE on Windows, then HOME, then HOMEDRIVE+HOMEPATH on Windows),
+// falling back to os.UserHomeDir() only when env == nil.
+func ExpandUserWithEnv(p string, env map[string]string, platform string) (string, error) {
 	if p == "" {
 		return "", nil
 	}
-	if p == "~" {
-		return os.UserHomeDir()
+	if p != "~" && !strings.HasPrefix(p, "~/") && !strings.HasPrefix(p, `~\`) {
+		return p, nil
 	}
-	if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
-		home, err := os.UserHomeDir()
+	plat := platform
+	if plat == "" {
+		plat = runtime.GOOS
+	}
+	var home string
+	if env != nil {
+		home = lookupEnvHome(env, plat)
+		if home == "" {
+			return "", errors.New("unable to expand '~' from explicit environment (HOME/USERPROFILE not set)")
+		}
+	} else {
+		var err error
+		home, err = os.UserHomeDir()
 		if err != nil {
 			return "", err
 		}
-		rest := strings.TrimLeft(p[2:], `/\`)
-		if rest == "" {
-			return home, nil
-		}
-		return filepath.Join(home, filepath.FromSlash(strings.ReplaceAll(rest, `\`, "/"))), nil
 	}
-	return p, nil
+	if p == "~" {
+		return home, nil
+	}
+	rest := strings.TrimLeft(p[2:], `/\`)
+	if rest == "" {
+		return home, nil
+	}
+	return filepath.Join(home, filepath.FromSlash(strings.ReplaceAll(rest, `\`, "/"))), nil
 }
 
-// ResolveOptionalHomeDir expands a leading "~" and resolves an optional home
-// directory override. When homeDir is empty it returns "", nil.
-func ResolveOptionalHomeDir(homeDir string) (string, error) {
+// ExpandUser expands a leading "~" or "~/" / "~\" against the current user's home directory.
+func ExpandUser(p string) (string, error) {
+	return ExpandUserWithEnv(p, nil, "")
+}
+
+// ResolveOptionalHomeDirWithEnv expands a leading "~" using ExpandUserWithEnv and
+// resolves an optional home directory override via fsutil.ResolveExistingPrefix.
+// Returns "", nil when homeDir is empty.
+func ResolveOptionalHomeDirWithEnv(homeDir string, env map[string]string, platform string) (string, error) {
 	if homeDir == "" {
 		return "", nil
 	}
-	expanded, err := ExpandUser(homeDir)
+	expanded, err := ExpandUserWithEnv(homeDir, env, platform)
 	if err != nil {
 		return "", wrapConfigError(err, "unable to resolve home directory %s: %v", homeDir, err)
 	}
@@ -62,6 +102,12 @@ func ResolveOptionalHomeDir(homeDir string) (string, error) {
 		return "", wrapConfigError(err, "unable to resolve home directory %s: %v", homeDir, err)
 	}
 	return resolved, nil
+}
+
+// ResolveOptionalHomeDir expands a leading "~" and resolves an optional home
+// directory override. When homeDir is empty it returns "", nil.
+func ResolveOptionalHomeDir(homeDir string) (string, error) {
+	return ResolveOptionalHomeDirWithEnv(homeDir, nil, "")
 }
 
 // IsValidExcludePath reports whether entry is "~", "~/...", "~\\...", or an
@@ -76,8 +122,8 @@ func IsValidExcludePath(entry string) bool {
 	return isAbsEnvPathForOS(entry, "windows") || isAbsEnvPathForOS(entry, "linux")
 }
 
-func isContainedInHome(raw, homeResolved string) bool {
-	expanded, err := ExpandUser(raw)
+func isContainedInHomeWithEnv(raw, homeResolved string, env map[string]string, plat string) bool {
+	expanded, err := ExpandUserWithEnv(raw, env, plat)
 	if err != nil {
 		return false
 	}
@@ -86,6 +132,10 @@ func isContainedInHome(raw, homeResolved string) bool {
 		return false
 	}
 	return fsutil.IsWithinRoot(homeResolved, resolved)
+}
+
+func isContainedInHome(raw, homeResolved string) bool {
+	return isContainedInHomeWithEnv(raw, homeResolved, nil, "")
 }
 
 func equalResolvedPath(a, b, plat string) bool {
@@ -103,9 +153,20 @@ func resolveHomeEnv(opts ResolveOptions) (plat string, homePath string, customHo
 		plat = runtime.GOOS
 	}
 
-	rawRealHome, err := os.UserHomeDir()
-	if err != nil && opts.HomeDir == "" {
-		return "", "", false, nil, wrapConfigError(err, "unable to determine user home directory: %v", err)
+	var rawRealHome string
+	if opts.Env == nil {
+		rawRealHome, err = os.UserHomeDir()
+		if err != nil && opts.HomeDir == "" {
+			return "", "", false, nil, wrapConfigError(err, "unable to determine user home directory: %v", err)
+		}
+	} else {
+		rawRealHome = lookupEnvHome(opts.Env, plat)
+		if rawRealHome == "" && opts.HomeDir == "" {
+			rawRealHome, err = os.UserHomeDir()
+			if err != nil {
+				return "", "", false, nil, wrapConfigError(err, "unable to determine user home directory: %v", err)
+			}
+		}
 	}
 	var realHome string
 	if rawRealHome != "" {
@@ -119,7 +180,7 @@ func resolveHomeEnv(opts ResolveOptions) (plat string, homePath string, customHo
 	}
 
 	if opts.HomeDir != "" {
-		expanded, expErr := ExpandUser(opts.HomeDir)
+		expanded, expErr := ExpandUserWithEnv(opts.HomeDir, opts.Env, plat)
 		if expErr != nil {
 			return "", "", false, nil, wrapConfigError(expErr, "unable to expand home directory %s: %v", opts.HomeDir, expErr)
 		}
@@ -127,7 +188,11 @@ func resolveHomeEnv(opts ResolveOptions) (plat string, homePath string, customHo
 		if err != nil {
 			return "", "", false, nil, wrapConfigError(err, "unable to resolve home directory %s: %v", opts.HomeDir, err)
 		}
-		customHome = realHome == "" || !equalResolvedPath(homePath, realHome, plat)
+		if opts.Env == nil {
+			customHome = realHome == "" || !equalResolvedPath(homePath, realHome, plat)
+		} else {
+			customHome = realHome != "" && !equalResolvedPath(homePath, realHome, plat)
+		}
 	} else {
 		homePath = realHome
 		customHome = false
@@ -177,7 +242,7 @@ func resolvePlatformBaseDir(opts ResolveOptions, winEnvVar string, winFallback [
 		useEnv = isAbsEnvPathForOS(raw, plat) || (runtime.GOOS == "windows" && isAbsEnvPathForOS(raw, "windows"))
 		fallback = posixFallback
 	}
-	if useEnv && opts.Env == nil && customHome && !isContainedInHome(raw, homePath) {
+	if useEnv && customHome && !isContainedInHomeWithEnv(raw, homePath, opts.Env, plat) {
 		useEnv = false
 	}
 	if useEnv {

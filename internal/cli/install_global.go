@@ -66,6 +66,7 @@ func (a *App) newInstallGlobalCommand() *cobra.Command {
 				healReport, herr := hooks.HealLegacyUserInstallation(cmd.Context(), hooks.LegacyHealOptions{
 					HomeDir:  homeFlag,
 					RepoRoot: repoRoot,
+					Env:      a.envMap(),
 					DryRun:   dryRun,
 				})
 				if herr != nil {
@@ -93,7 +94,7 @@ func (a *App) newInstallGlobalCommand() *cobra.Command {
 						})
 					}
 				}
-				if migRes, merr := config.MigrateUserConfigOnUpgrade(config.ResolveOptions{HomeDir: homeFlag}, dryRun); merr == nil && migRes != nil {
+				if migRes, merr := config.MigrateUserConfigOnUpgrade(a.resolveOpts(homeFlag), dryRun); merr == nil && migRes != nil {
 					if migRes.Action == "updated" || migRes.Action == "would-update" {
 						healActions = append(healActions, installer.InstallAction{
 							Harness: "config",
@@ -108,6 +109,7 @@ func (a *App) newInstallGlobalCommand() *cobra.Command {
 			actions, err := installer.InstallGlobal(cmd.Context(), installer.InstallGlobalOptions{
 				KitRoot:         kitRoot,
 				HomeDir:         homeFlag,
+				Env:             a.envMap(),
 				Harnesses:       harnessesList,
 				Mode:            mode,
 				WithGlobalRules: withGlobalRules,
@@ -121,7 +123,7 @@ func (a *App) newInstallGlobalCommand() *cobra.Command {
 
 			if !uninstall {
 				if !noHooks {
-					hookActions, herr := installGlobalUserHooks(cmd.Context(), actions, homeFlag, dryRun)
+					hookActions, herr := a.installGlobalUserHooks(cmd.Context(), actions, homeFlag, dryRun)
 					if herr != nil {
 						return a.emitError("install-global", herr, asJSON)
 					}
@@ -137,9 +139,16 @@ func (a *App) newInstallGlobalCommand() *cobra.Command {
 						}
 					}
 					if targetedAntigravity {
-						resolvedHome, herr := config.ResolveOptionalHomeDir(homeFlag)
+						resolvedHome, herr := a.resolveHomeFlag(homeFlag)
 						if herr != nil {
 							return a.emitError("install-global", herr, asJSON)
+						}
+						if resolvedHome == "" && a.Env != nil {
+							if h := strings.TrimSpace(a.Env["HOME"]); h != "" {
+								resolvedHome = h
+							} else if h := strings.TrimSpace(a.Env["USERPROFILE"]); h != "" {
+								resolvedHome = h
+							}
 						}
 						if resolvedHome == "" {
 							if h, uerr := os.UserHomeDir(); uerr == nil {
@@ -149,7 +158,7 @@ func (a *App) newInstallGlobalCommand() *cobra.Command {
 						pluginHooks := filepath.Join(resolvedHome, ".gemini", "config", "plugins", "maldrek", "hooks.json")
 						_, statErr := os.Stat(pluginHooks)
 						if dryRun || statErr == nil {
-							deduplicated, userHooksPath, derr := hooks.DeduplicateAntigravityUserHooks(resolvedHome, nil, "", dryRun)
+							deduplicated, userHooksPath, derr := hooks.DeduplicateAntigravityUserHooks(resolvedHome, a.envMap(), "", dryRun)
 							if derr != nil {
 								return a.emitError("install-global", derr, asJSON)
 							}

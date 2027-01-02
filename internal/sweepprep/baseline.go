@@ -70,6 +70,7 @@ type BaselineOptions struct {
 	TestTimeout           *int
 	HomeDir               string
 	SkillsHome            string
+	Env                   map[string]string
 	DiskUsageFn           doctor.DiskUsageFunc
 	CacheDirOverride      string
 	Now                   *time.Time
@@ -634,7 +635,7 @@ func resolveBaselineGitAndChecks(
 			HasWorktreeChanges:   dirty,
 			WorktreeChangedPaths: nil,
 		}
-		checkList, _, err = runPreSweepChecksWithResolvedGit(
+		checkList, _, err = runPreSweepChecksWithEnv(
 			ctx,
 			root,
 			cfg,
@@ -646,6 +647,7 @@ func resolveBaselineGitAndChecks(
 			false,
 			opts.AckNonConvergence,
 			resolvedHome,
+			opts.Env,
 			diffBase,
 			opts.DiskUsageFn,
 			true,
@@ -899,6 +901,7 @@ func enrichBaselineChunksAndAudits(
 				CacheDirOverride: opts.CacheDirOverride,
 				Now:              opts.Now,
 				HomeDir:          skillsHome,
+				Env:              opts.Env,
 				Cache:            routingCache,
 			})
 			if merr != nil {
@@ -1040,9 +1043,16 @@ func PrepareBaselineSweep(ctx context.Context, repoRoot string, opts BaselineOpt
 
 	includeSkills := opts.IncludeSkills == nil || *opts.IncludeSkills
 
-	resolvedHome, skillsHome, err := resolveSweepHomeDirs(opts.HomeDir, opts.SkillsHome)
+	resolvedHome, err := config.ResolveOptionalHomeDirWithEnv(opts.HomeDir, opts.Env, "")
 	if err != nil {
-		return nil, err
+		return nil, &SweepPrepError{Msg: err.Error(), Err: err}
+	}
+	skillsHome := resolvedHome
+	if opts.SkillsHome != "" {
+		skillsHome, err = config.ResolveOptionalHomeDirWithEnv(opts.SkillsHome, opts.Env, "")
+		if err != nil {
+			return nil, &SweepPrepError{Msg: err.Error(), Err: err}
+		}
 	}
 
 	rootPre, err := resolveSweepRepoRoot(repoRoot)
@@ -1050,9 +1060,18 @@ func PrepareBaselineSweep(ctx context.Context, repoRoot string, opts BaselineOpt
 		return nil, err
 	}
 
-	cfg, err := loadSweepConfig(ctx, rootPre, resolvedHome)
+	resolvedCfg, err := config.ResolveWithSources(ctx, rootPre, config.LoadOptions{
+		HomeDir: resolvedHome,
+		Env:     opts.Env,
+	})
 	if err != nil {
 		return nil, err
+	}
+	cfg := resolvedCfg.Config
+	if cfg.Mode == config.ModeExcluded {
+		return nil, &SweepPrepError{
+			Msg: "directory is excluded by user config (projectless.exclude_paths)",
+		}
 	}
 
 	filterHarnesses, err := skills.ResolveHarnessFilter(opts.Harnesses, len(opts.Harnesses) > 0, nil)
@@ -1102,6 +1121,7 @@ func PrepareBaselineSweep(ctx context.Context, repoRoot string, opts BaselineOpt
 			Harnesses:      filterHarnesses,
 			HomeDir:        skillsHome,
 			IncludeManaged: false,
+			Env:            opts.Env,
 		})
 		if err != nil {
 			return nil, err

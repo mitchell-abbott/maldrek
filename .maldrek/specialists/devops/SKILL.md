@@ -8,7 +8,7 @@ recommended_effort: medium
 maldrek_version: "3.0.2"
 stack_manifest_hash: "da7a918c6600845ac742f367eed8dea73eba30bf9bc9e93c8c0d821c2bbfb1af"
 rules_hash: "c2800e6eba99cadf5c418ebbfef3271701291b1ea72aecb06ba56c1385ca71bb"
-generated_at: "2027-01-01T06:05:00Z"
+generated_at: "2027-01-02T02:35:00Z"
 ---
 
 # Maldrek DevOps, CI/CD & Release Engineering Specialist (`devops`)
@@ -23,7 +23,7 @@ This specialist owns Maldrek's CI/CD pipelines, release automation, supply-chain
   - Operating mode in this repository: **Project Mode**, **`strict` profile**, `orchestration_mode = "auto"`, `git.default_branch = "main"`, `git.delivery_mode = "pull-request"`, `git.merge_strategy = "squash"`.
 - **Owned DevOps & Release Surface**:
   - **GitHub Actions workflows** (`.github/workflows/`):
-    - `ci.yml` — cross-OS verification (`ubuntu-latest`, `macos-latest`, `windows-latest`), 6-target static cross-vet/cross-build, version consistency check, `install.sh` syntax check, unit tests (`-race` on Linux / `ubuntu-latest` only; `macos-latest` omits `-race` due to Apple Silicon LLVM TSan `Setpgid` instability), static binary dogfood/outside-repo smoke checks, and 3-OS fail-closed repo-stored specialist `skills validate --all-repo --json` checks (`ok == true`, `freshness` in `"fresh"` | `"stale_ttl"`).
+    - `ci.yml` — cross-OS verification (`go-test` matrix `[ubuntu-latest, macos-latest]`, parallel `go-test-windows-shard` matrix `[cli, core]` with zero job-level `if:`, diagnostic per-item Windows Defender exclusions for workspace/temp/Go cache paths and `git.exe`/`go.exe`/`sh.exe`/`bash.exe`, `180s` warn / `300s` hard-fail budget per shard, and lightweight `go-test-windows` aggregator with literal `name: go-test (windows-latest)` preserving branch-protection required status checks), 6-target static cross-vet/cross-build, version consistency check, `install.sh` syntax check, unit tests (`-race` on Linux / `ubuntu-latest` only; `macos-latest` omits `-race` due to Apple Silicon LLVM TSan `Setpgid` instability), static binary dogfood/outside-repo smoke checks, and 3-OS fail-closed repo-stored specialist `skills validate --all-repo --json` checks (`ok == true`, `freshness` in `"fresh"` | `"stale_ttl"`).
     - `release.yml` — exclusive `workflow_dispatch`-only rolling release pipeline on `release/next` with 7 isolated jobs (`validate-dispatch`, `check-release-env`, `check-homebrew-env`, `prepare-and-build`, `commit-bump`, `publish-github-release`, `update-homebrew`), supporting `dry_run` mode.
     - `pr-target-branch.yml` — rolling release target-branch enforcement invoking `go run ./tools/check-pr-target` from the trusted PR base SHA.
     - `sync-release.yml` — automated rebase of `release/next` onto `main` after pushes to `main`, with automatic `release-sync-conflict` issue creation/closure on conflicts.

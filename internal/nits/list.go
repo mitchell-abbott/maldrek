@@ -20,6 +20,7 @@ type ListNitsOptions struct {
 	IncludeArchive bool
 	UnlinkedOnly   bool // return only open rows that have no linked issue number
 	HomeDir        string
+	Env            map[string]string
 }
 
 // NitListItem represents a single parsed nit row returned by ListNits.
@@ -194,7 +195,7 @@ func ListNits(ctx context.Context, repo string, opts ListNitsOptions) (*NitsList
 		return nil, err
 	}
 
-	resolvedCfg, err := config.ResolveWithSources(ctx, root, config.LoadOptions{HomeDir: opts.HomeDir, SkipGitContext: true})
+	resolvedCfg, err := config.ResolveWithSources(ctx, root, config.LoadOptions{HomeDir: opts.HomeDir, Env: opts.Env, SkipGitContext: true})
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +244,7 @@ func ListNits(ctx context.Context, repo string, opts ListNitsOptions) (*NitsList
 			return res, nil
 		}
 		var stateBase string
-		absDir, _, stateBase, err = resolveExternalNitsDir(root, config.ResolveOptions{HomeDir: opts.HomeDir})
+		absDir, _, stateBase, err = resolveExternalNitsDir(root, config.ResolveOptions{HomeDir: opts.HomeDir, Env: opts.Env})
 		if err != nil {
 			return nil, err
 		}

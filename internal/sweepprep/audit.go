@@ -812,13 +812,15 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 	}
 	resolvedHome := opts.ResolveOpts.HomeDir
 	if resolvedHome == "" {
-		resolvedHome, _, err = resolveSweepHomeDirs("", "")
+		resolvedHome, _, err = resolveSweepHomeDirs("", "", opts.ResolveOpts.Env)
 		if err != nil {
 			return nil, err
 		}
 	}
 	resolvedCfg, err := config.ResolveWithSources(ctx, root, config.LoadOptions{
-		HomeDir: resolvedHome,
+		HomeDir:  resolvedHome,
+		Env:      opts.ResolveOpts.Env,
+		Platform: opts.ResolveOpts.Platform,
 	})
 	if err != nil {
 		return nil, err

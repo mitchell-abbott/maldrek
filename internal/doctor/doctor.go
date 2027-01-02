@@ -2925,7 +2925,7 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 
 	var home string
 	if opts.HomeDir != "" {
-		expandedHome, herr := config.ExpandUser(opts.HomeDir)
+		expandedHome, herr := config.ExpandUserWithEnv(opts.HomeDir, opts.Env, opts.Platform)
 		if herr != nil {
 			return nil, &config.ConfigError{
 				Msg: fmt.Sprintf("unable to resolve home directory %s: %v", opts.HomeDir, herr),
@@ -2941,11 +2941,32 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 		}
 		home = resolvedHome
 	} else {
-		rawHome, herr := os.UserHomeDir()
-		if herr != nil {
-			return nil, &config.ConfigError{
-				Msg: fmt.Sprintf("unable to determine user home directory: %v", herr),
-				Err: herr,
+		var rawHome string
+		if opts.Env != nil {
+			plat := opts.Platform
+			if plat == "" {
+				plat = runtime.GOOS
+			}
+			if fsutil.IsWindowsPlatform(plat) {
+				rawHome = strings.TrimSpace(opts.Env["USERPROFILE"])
+			}
+			if rawHome == "" {
+				rawHome = strings.TrimSpace(opts.Env["HOME"])
+			}
+			if rawHome == "" && fsutil.IsWindowsPlatform(plat) {
+				if d, p := strings.TrimSpace(opts.Env["HOMEDRIVE"]), strings.TrimSpace(opts.Env["HOMEPATH"]); d != "" && p != "" {
+					rawHome = d + p
+				}
+			}
+		}
+		if rawHome == "" {
+			var herr error
+			rawHome, herr = os.UserHomeDir()
+			if herr != nil {
+				return nil, &config.ConfigError{
+					Msg: fmt.Sprintf("unable to determine user home directory: %v", herr),
+					Err: herr,
+				}
 			}
 		}
 		resolvedHome, rerr := fsutil.ResolveExistingPrefix(rawHome)

@@ -48,7 +48,7 @@ func (a *App) emitWorkflowMutationResult(cmdName, rowAction string, res *sweepre
 	return statusExitError(res.OK)
 }
 
-func syncWorkflowCoordinatorLedger(cmd *cobra.Command, repo, homeDir string, res *sweepreceipt.WorkflowMutationResult) {
+func (a *App) syncWorkflowCoordinatorLedger(cmd *cobra.Command, repo, homeDir string, res *sweepreceipt.WorkflowMutationResult) {
 	if res == nil || !res.OK || res.DryRun || res.Mode == config.ModeExcluded {
 		return
 	}
@@ -56,13 +56,13 @@ func syncWorkflowCoordinatorLedger(cmd *cobra.Command, repo, homeDir string, res
 	if res.State != nil {
 		baseRef = res.State.BaseRef
 	}
-	syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hooks.CoordinatorSnapshotHints{
+	a.syncCoordinatorLedgerBestEffort(cmd.Context(), repo, homeDir, hooks.CoordinatorSnapshotHints{
 		Branch:  res.Branch,
 		BaseRef: baseRef,
 	})
 }
 
-func resolveWorkflowPlanText(planFlag, planFileFlag string, planSet, planFileSet bool) (string, error) {
+func (a *App) resolveWorkflowPlanText(planFlag, planFileFlag string, planSet, planFileSet bool) (string, error) {
 	if planSet && planFileSet {
 		return "", workflowUsageError{err: fmt.Errorf("cannot combine --plan with --plan-file")}
 	}
@@ -73,7 +73,7 @@ func resolveWorkflowPlanText(planFlag, planFileFlag string, planSet, planFileSet
 	if trimmed == "" {
 		return "", workflowUsageError{err: fmt.Errorf("--plan-file must be non-empty")}
 	}
-	expanded, err := config.ExpandUser(trimmed)
+	expanded, err := config.ExpandUserWithEnv(trimmed, a.envMap(), "")
 	if err != nil {
 		return "", err
 	}
@@ -189,7 +189,7 @@ func (a *App) newWorkflowInitCommand() *cobra.Command {
 			if !flags.Changed("mode") || strings.TrimSpace(modeFlag) == "" {
 				return a.emitUsageError("workflow init", fmt.Errorf("--mode is required (detailed or discovery)"), common.asJSON)
 			}
-			planText, err := resolveWorkflowPlanText(planFlag, planFileFlag, flags.Changed("plan"), flags.Changed("plan-file"))
+			planText, err := a.resolveWorkflowPlanText(planFlag, planFileFlag, flags.Changed("plan"), flags.Changed("plan-file"))
 			if err != nil {
 				var uerr workflowUsageError
 				if errors.As(err, &uerr) {
@@ -205,7 +205,7 @@ func (a *App) newWorkflowInitCommand() *cobra.Command {
 				}
 				tasks = append(tasks, t)
 			}
-			homeDir, repo, err := resolveHomeAndRepo(args, common.home)
+			homeDir, repo, err := a.resolveHomeAndRepo(args, common.home)
 			if err != nil {
 				return a.emitError("workflow init", err, common.asJSON)
 			}
@@ -214,6 +214,7 @@ func (a *App) newWorkflowInitCommand() *cobra.Command {
 					Branch:  branchFlag,
 					BaseRef: baseFlag,
 					HomeDir: homeDir,
+					Env:     a.envMap(),
 					DryRun:  common.dryRun,
 				},
 				PlanMode:    modeFlag,
@@ -223,7 +224,7 @@ func (a *App) newWorkflowInitCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow init", err, common.asJSON)
 			}
-			syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
+			a.syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
 			return a.emitWorkflowMutationResult("workflow init", "init", res, common.asJSON)
 		},
 	}
@@ -264,7 +265,7 @@ func (a *App) newWorkflowPlanCommand() *cobra.Command {
 			if flags.Changed("mode") && strings.TrimSpace(modeFlag) == "" {
 				return a.emitUsageError("workflow plan", fmt.Errorf("--mode must be non-empty (detailed or discovery)"), common.asJSON)
 			}
-			planText, err := resolveWorkflowPlanText(planFlag, planFileFlag, flags.Changed("plan"), flags.Changed("plan-file"))
+			planText, err := a.resolveWorkflowPlanText(planFlag, planFileFlag, flags.Changed("plan"), flags.Changed("plan-file"))
 			if err != nil {
 				var uerr workflowUsageError
 				if errors.As(err, &uerr) {
@@ -272,7 +273,7 @@ func (a *App) newWorkflowPlanCommand() *cobra.Command {
 				}
 				return a.emitError("workflow plan", err, common.asJSON)
 			}
-			homeDir, repo, err := resolveHomeAndRepo(args, common.home)
+			homeDir, repo, err := a.resolveHomeAndRepo(args, common.home)
 			if err != nil {
 				return a.emitError("workflow plan", err, common.asJSON)
 			}
@@ -281,6 +282,7 @@ func (a *App) newWorkflowPlanCommand() *cobra.Command {
 					Branch:  branchFlag,
 					BaseRef: strings.TrimSpace(baseFlag),
 					HomeDir: homeDir,
+					Env:     a.envMap(),
 					DryRun:  common.dryRun,
 				},
 				PlanMode:    modeFlag,
@@ -289,7 +291,7 @@ func (a *App) newWorkflowPlanCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow plan", err, common.asJSON)
 			}
-			syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
+			a.syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
 			return a.emitWorkflowMutationResult("workflow plan", "plan", res, common.asJSON)
 		},
 	}
@@ -316,7 +318,7 @@ func (a *App) newWorkflowConfirmCommand() *cobra.Command {
 		Short: "Record plan approval after chat sign-off and lock registered tasks (agent-runnable).",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			homeDir, repo, err := resolveHomeAndRepo(args, common.home)
+			homeDir, repo, err := a.resolveHomeAndRepo(args, common.home)
 			if err != nil {
 				return a.emitError("workflow confirm", err, common.asJSON)
 			}
@@ -324,6 +326,7 @@ func (a *App) newWorkflowConfirmCommand() *cobra.Command {
 				WorkflowOptions: sweepreceipt.WorkflowOptions{
 					Branch:  branchFlag,
 					HomeDir: homeDir,
+					Env:     a.envMap(),
 				},
 				OwnerApproved: ownerApproved,
 				Note:          noteFlag,
@@ -331,7 +334,7 @@ func (a *App) newWorkflowConfirmCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow confirm", err, common.asJSON)
 			}
-			syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
+			a.syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
 			return a.emitWorkflowMutationResult("workflow confirm", "confirm", res, common.asJSON)
 		},
 	}
@@ -356,7 +359,7 @@ func (a *App) newWorkflowStatusCommand() *cobra.Command {
 		Short: "Show current branch workflow phase, tasks, drift status, and effective workflow config.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			homeDir, repo, err := resolveHomeAndRepo(args, common.home)
+			homeDir, repo, err := a.resolveHomeAndRepo(args, common.home)
 			if err != nil {
 				return a.emitError("workflow status", err, common.asJSON)
 			}
@@ -364,6 +367,7 @@ func (a *App) newWorkflowStatusCommand() *cobra.Command {
 				Branch:  branchFlag,
 				BaseRef: baseFlag,
 				HomeDir: homeDir,
+				Env:     a.envMap(),
 			}, reconcile)
 			if err != nil {
 				return a.emitError("workflow status", err, common.asJSON)
@@ -449,7 +453,7 @@ func (a *App) newWorkflowAdvanceCommand() *cobra.Command {
 			if !cmd.Flags().Changed("to") || strings.TrimSpace(toFlag) == "" {
 				return a.emitUsageError("workflow advance", fmt.Errorf("--to is required"), common.asJSON)
 			}
-			homeDir, repo, err := resolveHomeAndRepo(args, common.home)
+			homeDir, repo, err := a.resolveHomeAndRepo(args, common.home)
 			if err != nil {
 				return a.emitError("workflow advance", err, common.asJSON)
 			}
@@ -458,6 +462,7 @@ func (a *App) newWorkflowAdvanceCommand() *cobra.Command {
 					Branch:  branchFlag,
 					BaseRef: baseFlag,
 					HomeDir: homeDir,
+					Env:     a.envMap(),
 					DryRun:  common.dryRun,
 				},
 				ToPhase:           toFlag,
@@ -468,6 +473,7 @@ func (a *App) newWorkflowAdvanceCommand() *cobra.Command {
 				DeliveryCleaner: func(ctx context.Context, repoRoot string, cfg *config.Config, baseRef string) (*sweepreceipt.WorkflowCleanupSummary, error) {
 					freezeRes, freezeErr := sweepreceipt.ReadFreezeState(ctx, repoRoot, sweepreceipt.FreezeOptions{
 						HomeDir: homeDir,
+						Env:     a.envMap(),
 						Config:  cfg,
 					})
 					if freezeErr != nil {
@@ -494,6 +500,7 @@ func (a *App) newWorkflowAdvanceCommand() *cobra.Command {
 						Temps:   true,
 						DryRun:  false,
 						HomeDir: homeDir,
+						Env:     a.envMap(),
 						Config:  cfg,
 					})
 					if cleanErr != nil {
@@ -519,7 +526,7 @@ func (a *App) newWorkflowAdvanceCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow advance", err, common.asJSON)
 			}
-			syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
+			a.syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
 			return a.emitWorkflowMutationResult("workflow advance", "advance", res, common.asJSON)
 		},
 	}
@@ -563,7 +570,7 @@ func (a *App) newWorkflowTaskAddCommand() *cobra.Command {
 			if strings.TrimSpace(idFlag) == "" || strings.TrimSpace(slotFlag) == "" || strings.TrimSpace(titleFlag) == "" {
 				return a.emitUsageError("workflow task add", fmt.Errorf("--id, --slot, and --title are required"), common.asJSON)
 			}
-			homeDir, repo, err := resolveHomeAndRepo(args, common.home)
+			homeDir, repo, err := a.resolveHomeAndRepo(args, common.home)
 			if err != nil {
 				return a.emitError("workflow task add", err, common.asJSON)
 			}
@@ -571,6 +578,7 @@ func (a *App) newWorkflowTaskAddCommand() *cobra.Command {
 				WorkflowOptions: sweepreceipt.WorkflowOptions{
 					Branch:  branchFlag,
 					HomeDir: homeDir,
+					Env:     a.envMap(),
 				},
 				Task: sweepreceipt.WorkflowTask{
 					ID:     idFlag,
@@ -582,7 +590,7 @@ func (a *App) newWorkflowTaskAddCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow task add", err, common.asJSON)
 			}
-			syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
+			a.syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
 			return a.emitWorkflowMutationResult("workflow task add", "task_add", res, common.asJSON)
 		},
 	}
@@ -618,22 +626,23 @@ func (a *App) newWorkflowTaskRecordCommand() *cobra.Command {
 			if strings.TrimSpace(idFlag) == "" || strings.TrimSpace(statusFlag) == "" {
 				return a.emitUsageError("workflow task record", fmt.Errorf("--id and --status are required"), common.asJSON)
 			}
-			homeDir, repo, err := resolveHomeAndRepo(args, common.home)
+			homeDir, repo, err := a.resolveHomeAndRepo(args, common.home)
 			if err != nil {
 				return a.emitError("workflow task record", err, common.asJSON)
 			}
 			hookRepo := repo
-			if cfg, cfgErr := config.Load(cmd.Context(), repo, config.LoadOptions{HomeDir: homeDir}); cfgErr == nil && cfg.Mode == config.ModeGlobal {
+			if cfg, cfgErr := config.Load(cmd.Context(), repo, a.loadOpts(homeDir)); cfgErr == nil && cfg.Mode == config.ModeGlobal {
 				if gitRoot := gitutil.FindGitRootPureFS(repo); gitRoot != "" {
 					hookRepo = gitRoot
 				}
 			}
-			hooksActive := hooks.HasInstalledSubagentSpawnHook(hookRepo, homeDir, nil, "")
+			hooksActive := hooks.HasInstalledSubagentSpawnHook(hookRepo, homeDir, a.envMap(), "")
 			res, err := sweepreceipt.RecordWorkflowTask(cmd.Context(), repo, sweepreceipt.RecordTaskOptions{
 				WorkflowOptions: sweepreceipt.WorkflowOptions{
 					Branch:                   branchFlag,
 					BaseRef:                  baseFlag,
 					HomeDir:                  homeDir,
+					Env:                      a.envMap(),
 					SubagentSpawnHooksActive: &hooksActive,
 				},
 				TaskID:        idFlag,
@@ -647,7 +656,7 @@ func (a *App) newWorkflowTaskRecordCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow task record", err, common.asJSON)
 			}
-			syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
+			a.syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
 			return a.emitWorkflowMutationResult("workflow task record", "task_record", res, common.asJSON)
 		},
 	}
@@ -681,7 +690,7 @@ func (a *App) newWorkflowTaskRemoveCommand() *cobra.Command {
 			if strings.TrimSpace(idFlag) == "" || strings.TrimSpace(reasonFlag) == "" {
 				return a.emitUsageError("workflow task remove", fmt.Errorf("--id and --reason are required"), common.asJSON)
 			}
-			homeDir, repo, err := resolveHomeAndRepo(args, common.home)
+			homeDir, repo, err := a.resolveHomeAndRepo(args, common.home)
 			if err != nil {
 				return a.emitError("workflow task remove", err, common.asJSON)
 			}
@@ -689,6 +698,7 @@ func (a *App) newWorkflowTaskRemoveCommand() *cobra.Command {
 				WorkflowOptions: sweepreceipt.WorkflowOptions{
 					Branch:  branchFlag,
 					HomeDir: homeDir,
+					Env:     a.envMap(),
 				},
 				TaskID: idFlag,
 				Reason: reasonFlag,
@@ -696,7 +706,7 @@ func (a *App) newWorkflowTaskRemoveCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("workflow task remove", err, common.asJSON)
 			}
-			syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
+			a.syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
 			return a.emitWorkflowMutationResult("workflow task remove", "task_remove", res, common.asJSON)
 		},
 	}
@@ -723,7 +733,7 @@ func (a *App) newWorkflowResetCommand() *cobra.Command {
 			if strings.TrimSpace(reasonFlag) == "" {
 				return a.emitUsageError("workflow reset", fmt.Errorf("--reason is required"), common.asJSON)
 			}
-			homeDir, repo, err := resolveHomeAndRepo(args, common.home)
+			homeDir, repo, err := a.resolveHomeAndRepo(args, common.home)
 			if err != nil {
 				return a.emitError("workflow reset", err, common.asJSON)
 			}
@@ -731,13 +741,14 @@ func (a *App) newWorkflowResetCommand() *cobra.Command {
 				WorkflowOptions: sweepreceipt.WorkflowOptions{
 					Branch:  branchFlag,
 					HomeDir: homeDir,
+					Env:     a.envMap(),
 				},
 				Reason: reasonFlag,
 			})
 			if err != nil {
 				return a.emitError("workflow reset", err, common.asJSON)
 			}
-			syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
+			a.syncWorkflowCoordinatorLedger(cmd, repo, homeDir, res)
 			return a.emitWorkflowMutationResult("workflow reset", "reset", res, common.asJSON)
 		},
 	}

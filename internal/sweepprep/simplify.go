@@ -171,7 +171,7 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 	}
 	includeSkills := opts.IncludeSkills == nil || *opts.IncludeSkills
 
-	resolvedHome, skillsHome, err := resolveSweepHomeDirs(opts.HomeDir, opts.SkillsHome)
+	resolvedHome, skillsHome, err := resolveSweepHomeDirs(opts.HomeDir, opts.SkillsHome, opts.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +181,7 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 		return nil, err
 	}
 
-	cfg, err := loadSweepConfig(ctx, rootPre, resolvedHome)
+	cfg, err := loadSweepConfig(ctx, rootPre, resolvedHome, opts.Env)
 	if err != nil {
 		return nil, err
 	}

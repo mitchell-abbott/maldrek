@@ -60,7 +60,7 @@ func (a *App) newCleanCommand() *cobra.Command {
 				repoArg = repoFlag
 			}
 
-			homeDir, repo, err := resolveHomeAndRepoFromArg(repoArg, common.home)
+			homeDir, repo, err := a.resolveHomeAndRepoFromArg(repoArg, common.home)
 			if err != nil {
 				return a.emitError("clean", err, common.asJSON)
 			}
@@ -73,6 +73,7 @@ func (a *App) newCleanCommand() *cobra.Command {
 				TempPaths:        tempPaths,
 				DryRun:           common.dryRun,
 				HomeDir:          homeDir,
+				Env:              a.envMap(),
 				CacheDirOverride: strings.TrimSpace(cacheDirFlag),
 			})
 			if err != nil {

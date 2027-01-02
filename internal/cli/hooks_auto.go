@@ -35,7 +35,7 @@ func newInitHookAction(scope, harness, target, action, detail string) initHookAc
 // applyHarnessHooks evaluates or installs lifecycle hooks for a single canonical
 // harness via hooks.InstallHarnessHooks (honoring DryRun so dry-run validates
 // malformed configs and unmanaged scripts identically to live writes).
-func applyHarnessHooks(
+func (a *App) applyHarnessHooks(
 	ctx context.Context,
 	harnessID string,
 	userLevel bool,
@@ -64,6 +64,7 @@ func applyHarnessHooks(
 		Harness:   harnessID,
 		UserLevel: userLevel,
 		HomeDir:   homeDir,
+		Env:       a.envMap(),
 		Config:    cfg,
 		DryRun:    dryRun,
 	}
@@ -94,7 +95,7 @@ func applyHarnessHooks(
 
 // installGlobalUserHooks installs (or previews under dryRun) user-level harness
 // lifecycle hooks for every unique harness targeted by `maldrek install-global`.
-func installGlobalUserHooks(
+func (a *App) installGlobalUserHooks(
 	ctx context.Context,
 	actions []installer.InstallAction,
 	homeDir string,
@@ -117,7 +118,7 @@ func installGlobalUserHooks(
 	out := make([]installer.InstallAction, 0, len(ordered))
 	for _, h := range ordered {
 		if h == hooks.HookFormatAntigravity {
-			deduplicated, userHooksPath, err := hooks.DeduplicateAntigravityUserHooks(homeDir, nil, "", dryRun)
+			deduplicated, userHooksPath, err := hooks.DeduplicateAntigravityUserHooks(homeDir, a.envMap(), "", dryRun)
 			if err != nil {
 				return nil, err
 			}
@@ -139,7 +140,7 @@ func installGlobalUserHooks(
 			})
 			continue
 		}
-		act, target, detail, err := applyHarnessHooks(ctx, h, true, "", homeDir, nil, dryRun)
+		act, target, detail, err := a.applyHarnessHooks(ctx, h, true, "", homeDir, nil, dryRun)
 		if err != nil {
 			return nil, err
 		}
@@ -155,7 +156,7 @@ func installGlobalUserHooks(
 
 // installInitGitHooks installs (or previews under dryRun) Maldrek's native
 // Git hooks during `maldrek init`, preserving any custom owner-managed hooks.
-func installInitGitHooks(
+func (a *App) installInitGitHooks(
 	ctx context.Context,
 	repo string,
 	projCfg *config.Config,
@@ -166,7 +167,7 @@ func installInitGitHooks(
 		return skipped, nil, nil
 	}
 
-	st, err := hooks.StatusGitHooks(ctx, repo, hooks.GitHookOptions{Config: projCfg})
+	st, err := hooks.StatusGitHooks(ctx, repo, hooks.GitHookOptions{Config: projCfg, Env: a.envMap()})
 	if err != nil {
 		errList := []string{prescreens.RedactSecretsInText(fmt.Sprintf("git hooks: %v", err))}
 		return nil, nil, errList
@@ -201,6 +202,7 @@ func installInitGitHooks(
 		Hooks:  missing,
 		Force:  false,
 		Config: projCfg,
+		Env:    a.envMap(),
 	})
 	if ierr != nil {
 		errs = append(errs, prescreens.RedactSecretsInText(fmt.Sprintf("git hooks: %v", ierr)))
@@ -212,7 +214,7 @@ func installInitGitHooks(
 
 // installInitRepoHooks installs (or previews under dryRun) native Git hooks and
 // repo-level harness lifecycle hooks during `maldrek init`.
-func installInitRepoHooks(
+func (a *App) installInitRepoHooks(
 	ctx context.Context,
 	repo string,
 	explicitHarnesses []string,
@@ -222,14 +224,14 @@ func installInitRepoHooks(
 	// Load project config without ambient local/user config so `maldrek init`
 	// stays deterministic and sandbox-safe (matching installer.InitRepo/SyncRepo).
 	var projCfg *config.Config
-	if loaded, lerr := config.Load(ctx, repo, config.LoadOptions{DisableLocal: true, DisableUser: true}); lerr == nil && loaded != nil {
+	if loaded, lerr := config.Load(ctx, repo, config.LoadOptions{DisableLocal: true, DisableUser: true, Env: a.envMap()}); lerr == nil && loaded != nil {
 		projCfg = loaded
 	} else {
 		projCfg = &config.Config{Mode: config.ModeProject, Profile: "standard"}
 	}
 	projCfg.Mode = config.ModeProject
 
-	hookActions, warnings, errs = installInitGitHooks(ctx, repo, projCfg, dryRun)
+	hookActions, warnings, errs = a.installInitGitHooks(ctx, repo, projCfg, dryRun)
 	if hookActions == nil {
 		hookActions = []initHookActionJSON{}
 	}
@@ -247,7 +249,7 @@ func installInitRepoHooks(
 			targetHarnesses = norm
 		}
 	} else {
-		detected, derr := harnesses.DetectGlobalHarnesses(config.ResolveOptions{})
+		detected, derr := harnesses.DetectGlobalHarnesses(a.resolveOpts(""))
 		if derr != nil {
 			warnings = append(warnings, prescreens.RedactSecretsInText(fmt.Sprintf("unable to auto-detect global harnesses for repo hooks: %v", derr)))
 		} else {
@@ -256,7 +258,7 @@ func installInitRepoHooks(
 	}
 
 	for _, h := range targetHarnesses {
-		act, target, detail, err := applyHarnessHooks(ctx, h, false, repo, "", projCfg, dryRun)
+		act, target, detail, err := a.applyHarnessHooks(ctx, h, false, repo, "", projCfg, dryRun)
 		if err != nil {
 			errs = append(errs, prescreens.RedactSecretsInText(fmt.Sprintf("harness hooks (%s): %v", h, err)))
 			continue

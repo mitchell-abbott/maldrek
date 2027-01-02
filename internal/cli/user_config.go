@@ -25,31 +25,6 @@ func (a *App) newUserConfigCommand() *cobra.Command {
 	)
 }
 
-// resolveHomeFlag expands and resolves an explicit --home directory path.
-func resolveHomeFlag(homeFlag string) (string, error) {
-	if homeFlag == "" {
-		return "", nil
-	}
-	expanded, err := config.ExpandUser(homeFlag)
-	if err != nil {
-		return "", err
-	}
-	return fsutil.ResolveExistingPrefix(expanded)
-}
-
-// resolvePathFlag expands and resolves an arbitrary path flag (such as --kit-root)
-// so regular files and broken symlinks reach downstream validation.
-func resolvePathFlag(pathFlag string) (string, error) {
-	if pathFlag == "" {
-		return "", nil
-	}
-	expanded, err := config.ExpandUser(pathFlag)
-	if err != nil {
-		return "", err
-	}
-	return fsutil.ResolveExistingPrefix(expanded)
-}
-
 func resolveUserConfigTarget(target string) (string, error) {
 	absTarget, err := filepath.Abs(target)
 	if err != nil {
@@ -72,7 +47,7 @@ func (a *App) newUserConfigSubcommand(
 		Short: short,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			homeDir, err := resolveHomeFlag(common.home)
+			homeDir, err := a.resolveHomeFlag(common.home)
 			if err != nil {
 				return a.emitError("user-config", err, common.asJSON)
 			}
@@ -115,7 +90,7 @@ func (a *App) newUserConfigInitCommand() *cobra.Command {
 				return a.emitError("user-config", fmt.Errorf("cannot combine --require-specialist-skills with --no-require-specialist-skills"), common.asJSON)
 			}
 
-			target, err := config.UserConfigPath(config.ResolveOptions{HomeDir: homeDir})
+			target, err := config.UserConfigPath(a.resolveOpts(homeDir))
 			if err != nil {
 				return a.emitError("user-config", err, common.asJSON)
 			}
@@ -198,7 +173,7 @@ func (a *App) newUserConfigPathCommand() *cobra.Command {
 		"Output path as JSON.",
 		&common,
 		func(_ *cobra.Command, homeDir string) error {
-			target, err := config.UserConfigPath(config.ResolveOptions{HomeDir: homeDir})
+			target, err := config.UserConfigPath(a.resolveOpts(homeDir))
 			if err != nil {
 				return a.emitError("user-config", err, common.asJSON)
 			}
@@ -230,7 +205,7 @@ func (a *App) newUserConfigShowCommand() *cobra.Command {
 		"Output config as JSON.",
 		&common,
 		func(_ *cobra.Command, homeDir string) error {
-			opts := config.ResolveOptions{HomeDir: homeDir}
+			opts := a.resolveOpts(homeDir)
 			target, err := config.UserConfigPath(opts)
 			if err != nil {
 				return a.emitError("user-config", err, common.asJSON)
@@ -298,7 +273,7 @@ func (a *App) newUserConfigBackfillCommand() *cobra.Command {
 		"Output result as JSON.",
 		&common,
 		func(_ *cobra.Command, homeDir string) error {
-			res, err := config.BackfillUserConfig(config.ResolveOptions{HomeDir: homeDir}, dryRun)
+			res, err := config.BackfillUserConfig(a.resolveOpts(homeDir), dryRun)
 			if err != nil {
 				return a.emitError("user-config", err, common.asJSON)
 			}
@@ -348,7 +323,7 @@ func (a *App) newUserConfigSetTierCommand() *cobra.Command {
 		&common,
 		func(_ *cobra.Command, homeDir string) error {
 			res, err := config.SetUserConfigTierMap(
-				config.ResolveOptions{HomeDir: homeDir},
+				a.resolveOpts(homeDir),
 				config.SetTierMapOptions{
 					Harness: harness,
 					Tier:    tier,

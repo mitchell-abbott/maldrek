@@ -143,7 +143,7 @@ func (a *App) newInitCommand() *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			flags := cmd.Flags()
-			expandedRepo, err := config.ExpandUser(resolveRepoArg(args))
+			expandedRepo, err := config.ExpandUserWithEnv(resolveRepoArg(args), a.envMap(), "")
 			if err != nil {
 				return a.emitError("init", err, asJSON)
 			}
@@ -160,12 +160,13 @@ func (a *App) newInitCommand() *cobra.Command {
 						asJSON,
 					)
 				}
-				homeDir, err := resolveHomeFlag(homeFlag)
+				homeDir, err := a.resolveHomeFlag(homeFlag)
 				if err != nil {
 					return a.emitError("init", err, asJSON)
 				}
 				det, err := detect.DetectRepoOnboarding(cmd.Context(), repo, detect.Options{
 					HomeDir: homeDir,
+					Env:     a.envMap(),
 				})
 				if err != nil {
 					return a.emitError("init", err, asJSON)
@@ -334,7 +335,7 @@ func (a *App) newInitCommand() *cobra.Command {
 			var hookWarnings []string
 			if report.OK() && !noHooks {
 				var hookErrs []string
-				hookActions, hookWarnings, hookErrs = installInitRepoHooks(
+				hookActions, hookWarnings, hookErrs = a.installInitRepoHooks(
 					cmd.Context(),
 					repo,
 					opts.Harnesses,

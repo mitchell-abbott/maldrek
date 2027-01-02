@@ -142,11 +142,16 @@ func IsLegacyInvocation(argv0 string) bool {
 }
 
 func resolveLegacyHomeDir(opts LegacyHealOptions) string {
-	if home, err := config.ResolveOptionalHomeDir(opts.HomeDir); err == nil && strings.TrimSpace(home) != "" {
+	if home, err := config.ResolveOptionalHomeDirWithEnv(opts.HomeDir, opts.Env, opts.Platform); err == nil && strings.TrimSpace(home) != "" {
 		return home
 	}
 	if strings.TrimSpace(opts.HomeDir) != "" {
 		return opts.HomeDir
+	}
+	if opts.Env != nil {
+		if h := lookupEnvHomeForPlatform(opts.Env, opts.Platform); h != "" {
+			return h
+		}
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		return home

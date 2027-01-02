@@ -40,7 +40,7 @@ func (a *App) newDoctorCommand() *cobra.Command {
 		"doctor",
 		&common,
 		func(cmd *cobra.Command, homeDir, repo string) error {
-			kitRoot, err := resolvePathFlag(kitRootFlag)
+			kitRoot, err := a.resolvePathFlag(kitRootFlag)
 			if err != nil {
 				return a.emitError("doctor", err, common.asJSON)
 			}
@@ -51,6 +51,7 @@ func (a *App) newDoctorCommand() *cobra.Command {
 			}
 			opts := doctor.DoctorOptions{
 				HomeDir:                 homeDir,
+				Env:                     a.envMap(),
 				KitRoot:                 kitRoot,
 				AllowMissingSpecialists: allowMissingSpecialists,
 				CacheDirOverride:        strings.TrimSpace(cacheDirFlag),

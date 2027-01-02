@@ -177,6 +177,7 @@ type AddNitOptions struct {
 	AllowDuplicate bool
 	DryRun         bool
 	HomeDir        string
+	Env            map[string]string
 	Now            *time.Time // nil -> time.Now().UTC()
 }
 
@@ -236,6 +237,7 @@ type ArchiveOptions struct {
 	NitsDir  *string // nil -> cfg.Docs.NitsDir (disallowed in Global Mode)
 	DryRun   bool
 	HomeDir  string
+	Env      map[string]string
 }
 
 // ArchiveResult is the structured result returned by ArchiveNits.
@@ -908,13 +910,13 @@ type nitsTarget struct {
 	useNitsErr      bool   // true in Global Mode, false (ConfigError) in Project Mode
 }
 
-func resolveNitsTargetForCommand(ctx context.Context, repoRoot string, nitsDir *string, homeDir string) (*nitsTarget, error) {
+func resolveNitsTargetForCommand(ctx context.Context, repoRoot string, nitsDir *string, homeDir string, env map[string]string) (*nitsTarget, error) {
 	root, err := ResolveExistingRepoRoot(repoRoot)
 	if err != nil {
 		return nil, err
 	}
 
-	resolved, err := config.ResolveWithSources(ctx, root, config.LoadOptions{HomeDir: homeDir, SkipGitContext: true})
+	resolved, err := config.ResolveWithSources(ctx, root, config.LoadOptions{HomeDir: homeDir, Env: env, SkipGitContext: true})
 	if err != nil {
 		return nil, err
 	}
@@ -934,7 +936,7 @@ func resolveNitsTargetForCommand(ctx context.Context, repoRoot string, nitsDir *
 					"set projectless.state_mode = 'external' or initialize .maldrek.toml to resolve or archive nits",
 			)
 		}
-		absDir, extRoot, stateBase, err := resolveExternalNitsDir(root, config.ResolveOptions{HomeDir: homeDir})
+		absDir, extRoot, stateBase, err := resolveExternalNitsDir(root, config.ResolveOptions{HomeDir: homeDir, Env: env})
 		if err != nil {
 			return nil, err
 		}
@@ -1027,7 +1029,7 @@ func ArchiveNits(ctx context.Context, repoRoot string, opts ArchiveOptions) (*Ar
 			return nil, catErr
 		}
 	}
-	target, err := resolveNitsTargetForCommand(ctx, repoRoot, opts.NitsDir, opts.HomeDir)
+	target, err := resolveNitsTargetForCommand(ctx, repoRoot, opts.NitsDir, opts.HomeDir, opts.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -1396,7 +1398,7 @@ func AddNit(ctx context.Context, repoRoot string, opts AddNitOptions) (*AddNitRe
 		return nil, err
 	}
 
-	resolvedCfg, err := config.ResolveWithSources(ctx, root, config.LoadOptions{HomeDir: opts.HomeDir, SkipGitContext: true})
+	resolvedCfg, err := config.ResolveWithSources(ctx, root, config.LoadOptions{HomeDir: opts.HomeDir, Env: opts.Env, SkipGitContext: true})
 	if err != nil {
 		return nil, err
 	}
@@ -1475,7 +1477,7 @@ func AddNit(ctx context.Context, repoRoot string, opts AddNitOptions) (*AddNitRe
 				StateMode:   "chat",
 			}, nil
 		}
-		absDir, extRoot, stateBase, err := resolveExternalNitsDir(root, config.ResolveOptions{HomeDir: opts.HomeDir})
+		absDir, extRoot, stateBase, err := resolveExternalNitsDir(root, config.ResolveOptions{HomeDir: opts.HomeDir, Env: opts.Env})
 		if err != nil {
 			return nil, err
 		}

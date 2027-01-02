@@ -1024,9 +1024,10 @@ func resolveSweepRepoRoot(repoRoot string) (string, error) {
 	return root, nil
 }
 
-func loadSweepConfig(ctx context.Context, rootPre, resolvedHome string) (*config.Config, error) {
+func loadSweepConfig(ctx context.Context, rootPre, resolvedHome string, env map[string]string) (*config.Config, error) {
 	resolvedCfg, err := config.ResolveWithSources(ctx, rootPre, config.LoadOptions{
 		HomeDir: resolvedHome,
+		Env:     env,
 	})
 	if err != nil {
 		return nil, err
@@ -1076,22 +1077,22 @@ func resolveRepoAndGitRoot(ctx context.Context, repoRoot string) (root, gitTople
 	return root, gitToplevel, repoSubpath, scope, caseInsensitive, nil
 }
 
-func resolveOptionalHomeDir(homeDir string) (string, error) {
-	resolved, err := config.ResolveOptionalHomeDir(homeDir)
+func resolveOptionalHomeDir(homeDir string, env map[string]string) (string, error) {
+	resolved, err := config.ResolveOptionalHomeDirWithEnv(homeDir, env, "")
 	if err != nil {
 		return "", &SweepPrepError{Msg: err.Error(), Err: err}
 	}
 	return resolved, nil
 }
 
-func resolveSweepHomeDirs(homeDir, skillsHome string) (string, string, error) {
-	resolvedHome, err := resolveOptionalHomeDir(homeDir)
+func resolveSweepHomeDirs(homeDir, skillsHome string, env map[string]string) (string, string, error) {
+	resolvedHome, err := resolveOptionalHomeDir(homeDir, env)
 	if err != nil {
 		return "", "", err
 	}
 	resolvedSkillsHome := resolvedHome
 	if skillsHome != "" {
-		resolvedSkillsHome, err = resolveOptionalHomeDir(skillsHome)
+		resolvedSkillsHome, err = resolveOptionalHomeDir(skillsHome, env)
 		if err != nil {
 			return "", "", err
 		}
@@ -1352,7 +1353,7 @@ func runPreSweepChecksWithEnv(
 	results := make([]checks.CheckResult, 0, 16)
 	results = append(results, doctor.CheckDiskSpaceWithOptions(repoRoot, cfg, nil, diskUsageFn))
 
-	syncDocChecks, err := checkbar.RunRepoSyncAndDocChecks(ctx, repoRoot, cfg, config.LoadOptions{HomeDir: homeDir})
+	syncDocChecks, err := checkbar.RunRepoSyncAndDocChecks(ctx, repoRoot, cfg, config.LoadOptions{HomeDir: homeDir, Env: env})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -4181,7 +4182,7 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 	includeSkills := opts.IncludeSkills == nil || *opts.IncludeSkills
 	includePrescreens := opts.IncludePrescreens == nil || *opts.IncludePrescreens
 
-	resolvedHome, skillsHome, err := resolveSweepHomeDirs(opts.HomeDir, opts.SkillsHome)
+	resolvedHome, skillsHome, err := resolveSweepHomeDirs(opts.HomeDir, opts.SkillsHome, opts.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -4193,7 +4194,7 @@ func PrepareSweep(ctx context.Context, repoRoot string, opts SweepOptions) (*Swe
 		return nil, err
 	}
 
-	cfg, err := loadSweepConfig(ctx, rootPre, resolvedHome)
+	cfg, err := loadSweepConfig(ctx, rootPre, resolvedHome, opts.Env)
 	if err != nil {
 		return nil, err
 	}

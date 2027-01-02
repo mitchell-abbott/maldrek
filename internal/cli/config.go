@@ -42,9 +42,7 @@ func (a *App) newConfigCommand() *cobra.Command {
 		&common,
 		func(cmd *cobra.Command, homeDir, repo string) error {
 			ctx := cmd.Context()
-			resolved, err := config.ResolveWithSources(ctx, repo, config.LoadOptions{
-				HomeDir: homeDir,
-			})
+			resolved, err := config.ResolveWithSources(ctx, repo, a.loadOpts(homeDir))
 			if err != nil {
 				return a.emitError("config", err, common.asJSON)
 			}
@@ -67,7 +65,7 @@ func (a *App) newConfigCommand() *cobra.Command {
 
 			var extState *string
 			if cfg.Mode == config.ModeGlobal && cfg.Projectless.StateMode == "external" {
-				dir, err := config.ExternalStateDir(repo, config.ResolveOptions{HomeDir: homeDir})
+				dir, err := config.ExternalStateDir(repo, a.resolveOpts(homeDir))
 				if err != nil {
 					return a.emitError("config", err, common.asJSON)
 				}

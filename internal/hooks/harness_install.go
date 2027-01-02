@@ -478,15 +478,39 @@ func rawTrailingSepOrDotLeaf(raw, platform string) bool {
 	return leaf == "" || leaf == "." || leaf == ".."
 }
 
+func lookupEnvHomeForPlatform(env map[string]string, platform string) string {
+	plat := platform
+	if plat == "" {
+		plat = runtime.GOOS
+	}
+	if fsutil.IsWindowsPlatform(plat) {
+		if up := strings.TrimSpace(env["USERPROFILE"]); up != "" {
+			return up
+		}
+	}
+	if h := strings.TrimSpace(env["HOME"]); h != "" {
+		return h
+	}
+	if fsutil.IsWindowsPlatform(plat) {
+		if d, p := strings.TrimSpace(env["HOMEDRIVE"]), strings.TrimSpace(env["HOMEPATH"]); d != "" && p != "" {
+			return d + p
+		}
+	}
+	return ""
+}
+
 func resolveHomeBaseForOptions(opts HarnessHookOptions) (rawHome, resolvedHome string, err error) {
 	rawHome = strings.TrimSpace(opts.HomeDir)
+	if rawHome == "" && opts.Env != nil {
+		rawHome = lookupEnvHomeForPlatform(opts.Env, opts.Platform)
+	}
 	if rawHome == "" {
 		rawHome, err = os.UserHomeDir()
 		if err != nil {
 			return "", "", wrapHooksError(err, "unable to determine user home directory: %s", prescreens.RedactSecretsInText(err.Error()))
 		}
 	}
-	expandedHome, err := config.ExpandUser(rawHome)
+	expandedHome, err := config.ExpandUserWithEnv(rawHome, opts.Env, opts.Platform)
 	if err != nil {
 		return "", "", wrapHooksError(err, "unable to expand home directory: %s", prescreens.RedactSecretsInText(err.Error()))
 	}
@@ -532,6 +556,19 @@ func resolveHarnessSettingsBase(repoRoot string, opts HarnessHookOptions) (baseD
 	return resolvedRepo, 0o755, 0o644, nil
 }
 
+func equalCleanHomePath(a, b, platform string) bool {
+	ca := filepath.Clean(a)
+	cb := filepath.Clean(b)
+	plat := platform
+	if plat == "" {
+		plat = runtime.GOOS
+	}
+	if fsutil.IsWindowsPlatform(plat) {
+		return strings.EqualFold(ca, cb)
+	}
+	return ca == cb
+}
+
 func resolveHermesHomeOverride(opts HarnessHookOptions, resolvedHome string) string {
 	var raw string
 	if opts.Env != nil {
@@ -543,7 +580,7 @@ func resolveHermesHomeOverride(opts HarnessHookOptions, resolvedHome string) str
 		return ""
 	}
 	cleaned := filepath.Clean(raw)
-	if opts.Env == nil && strings.TrimSpace(opts.HomeDir) != "" && resolvedHome != "" {
+	if strings.TrimSpace(opts.HomeDir) != "" && resolvedHome != "" {
 		resolvedHermes := cleaned
 		if r, rerr := fsutil.ResolveExistingPrefix(cleaned); rerr == nil {
 			resolvedHermes = r
@@ -551,16 +588,30 @@ func resolveHermesHomeOverride(opts HarnessHookOptions, resolvedHome string) str
 		if fsutil.IsWithinRoot(resolvedHome, resolvedHermes) {
 			return cleaned
 		}
-		realHome, err := os.UserHomeDir()
-		if err != nil {
-			return ""
-		}
-		realHome = filepath.Clean(realHome)
-		if r, rerr := fsutil.ResolveExistingPrefix(realHome); rerr == nil {
-			realHome = r
-		}
-		if !strings.EqualFold(filepath.Clean(resolvedHome), realHome) && filepath.Clean(resolvedHome) != realHome {
-			return ""
+		if opts.Env != nil {
+			envHome := lookupEnvHomeForPlatform(opts.Env, opts.Platform)
+			if envHome == "" {
+				return cleaned
+			}
+			resolvedEnvHome := filepath.Clean(envHome)
+			if r, rerr := fsutil.ResolveExistingPrefix(envHome); rerr == nil {
+				resolvedEnvHome = r
+			}
+			if !equalCleanHomePath(resolvedHome, resolvedEnvHome, opts.Platform) {
+				return ""
+			}
+		} else {
+			realHome, err := os.UserHomeDir()
+			if err != nil {
+				return ""
+			}
+			realHome = filepath.Clean(realHome)
+			if r, rerr := fsutil.ResolveExistingPrefix(realHome); rerr == nil {
+				realHome = r
+			}
+			if !strings.EqualFold(filepath.Clean(resolvedHome), realHome) && filepath.Clean(resolvedHome) != realHome {
+				return ""
+			}
 		}
 	}
 	return cleaned

@@ -141,7 +141,7 @@ func (a *App) newAuditPrepCommand() *cobra.Command {
 				return a.emitUsageError("audit prep", fmt.Errorf("--max-bytes must be > 0"), common.asJSON)
 			}
 
-			homeDir, repo, err := resolveHomeAndRepo(args, common.home)
+			homeDir, repo, err := a.resolveHomeAndRepo(args, common.home)
 			if err != nil {
 				return a.emitError("audit prep", err, common.asJSON)
 			}
@@ -157,7 +157,7 @@ func (a *App) newAuditPrepCommand() *cobra.Command {
 				ContextTokens: contextTokensFlag,
 				MaxBytes:      maxBytesFlag,
 				OutPath:       strings.TrimSpace(outFlag),
-				ResolveOpts:   config.ResolveOptions{HomeDir: homeDir},
+				ResolveOpts:   a.resolveOpts(homeDir),
 			})
 			if err != nil {
 				return a.emitError("audit prep", err, common.asJSON)
@@ -165,7 +165,7 @@ func (a *App) newAuditPrepCommand() *cobra.Command {
 
 			var ctxTokens, laneMaxBytes int
 			if res.Mode != config.ModeExcluded {
-				if cfg, cerr := config.Load(cmd.Context(), res.RepoRoot, config.LoadOptions{HomeDir: homeDir}); cerr == nil {
+				if cfg, cerr := config.Load(cmd.Context(), res.RepoRoot, a.loadOpts(homeDir)); cerr == nil {
 					var ctPtr, mbPtr *int
 					if contextTokensFlag > 0 {
 						ctPtr = sweepprep.Int(contextTokensFlag)
@@ -303,11 +303,11 @@ func (a *App) newAuditStampCommand() *cobra.Command {
 				return a.emitUsageError("audit stamp", fmt.Errorf("--findings must be >= 0"), common.asJSON)
 			}
 
-			homeDir, repo, cfg, branch, err := resolveSpecRepoContext(cmd.Context(), args, common.home, branchFlag, true)
+			homeDir, repo, cfg, branch, err := a.resolveSpecRepoContext(cmd.Context(), args, common.home, branchFlag, true)
 			if err != nil {
 				return a.emitError("audit stamp", err, common.asJSON)
 			}
-			resolved, err := config.ResolveWithSources(cmd.Context(), repo, config.LoadOptions{HomeDir: homeDir})
+			resolved, err := config.ResolveWithSources(cmd.Context(), repo, a.loadOpts(homeDir))
 			if err != nil {
 				return a.emitError("audit stamp", err, common.asJSON)
 			}
@@ -330,6 +330,7 @@ func (a *App) newAuditStampCommand() *cobra.Command {
 				SeverityTally:  strings.TrimSpace(severityTallyFlag),
 				Summary:        strings.TrimSpace(summaryFlag),
 				HomeDir:        homeDir,
+				Env:            a.envMap(),
 			})
 			if err != nil {
 				return a.emitError("audit stamp", err, common.asJSON)
@@ -391,11 +392,11 @@ func (a *App) newAuditStatusCommand() *cobra.Command {
 				return a.emitUsageError("audit status", fmt.Errorf("--branch must be non-empty"), common.asJSON)
 			}
 
-			homeDir, repo, err := resolveHomeAndRepo(args, common.home)
+			homeDir, repo, err := a.resolveHomeAndRepo(args, common.home)
 			if err != nil {
 				return a.emitError("audit status", err, common.asJSON)
 			}
-			cfg, err := config.Load(cmd.Context(), repo, config.LoadOptions{HomeDir: homeDir})
+			cfg, err := config.Load(cmd.Context(), repo, a.loadOpts(homeDir))
 			if err != nil {
 				return a.emitError("audit status", err, common.asJSON)
 			}
@@ -424,7 +425,7 @@ func (a *App) newAuditStatusCommand() *cobra.Command {
 				rubricKey = sweepreceipt.AuditRubricKey(strings.TrimSpace(rubricFlag))
 			}
 
-			res, err := sweepreceipt.BuildAuditStatus(cmd.Context(), repo, cfg.Mode, branch, rubricKey, config.ResolveOptions{HomeDir: homeDir})
+			res, err := sweepreceipt.BuildAuditStatus(cmd.Context(), repo, cfg.Mode, branch, rubricKey, a.resolveOpts(homeDir))
 			if err != nil {
 				return a.emitError("audit status", err, common.asJSON)
 			}
@@ -492,11 +493,11 @@ func (a *App) newAuditClearCommand() *cobra.Command {
 				return a.emitUsageError("audit clear", fmt.Errorf("--branch must be non-empty"), common.asJSON)
 			}
 
-			homeDir, repo, err := resolveHomeAndRepo(args, common.home)
+			homeDir, repo, err := a.resolveHomeAndRepo(args, common.home)
 			if err != nil {
 				return a.emitError("audit clear", err, common.asJSON)
 			}
-			cfg, err := config.Load(cmd.Context(), repo, config.LoadOptions{HomeDir: homeDir})
+			cfg, err := config.Load(cmd.Context(), repo, a.loadOpts(homeDir))
 			if err != nil {
 				return a.emitError("audit clear", err, common.asJSON)
 			}
@@ -536,6 +537,7 @@ func (a *App) newAuditClearCommand() *cobra.Command {
 				DryRun:    common.dryRun,
 				Mode:      cfg.Mode,
 				HomeDir:   homeDir,
+				Env:       a.envMap(),
 			})
 			if err != nil {
 				return a.emitError("audit clear", err, common.asJSON)

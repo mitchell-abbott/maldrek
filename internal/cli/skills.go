@@ -300,7 +300,7 @@ func collectSimplifyCandidateFiles(rep *simplify.SimplifyReport) []string {
 	return out
 }
 
-func augmentDiffRoutingWithSimplify(
+func (a *App) augmentDiffRoutingWithSimplify(
 	ctx context.Context,
 	repo string,
 	cfg *config.Config,
@@ -356,6 +356,7 @@ func augmentDiffRoutingWithSimplify(
 			Config:           cfg,
 			CacheDirOverride: cacheDir,
 			HomeDir:          homeDir,
+			Env:              a.envMap(),
 		},
 	)
 	if merr != nil || len(refRouting.Domains) == 0 {
@@ -413,6 +414,7 @@ func (a *App) newSkillsListCommand() *cobra.Command {
 				RepoRoot:       repo,
 				Harnesses:      harnesses,
 				HomeDir:        homeDir,
+				Env:            a.envMap(),
 				IncludeManaged: includeManaged,
 			})
 			if err != nil {
@@ -538,12 +540,12 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 				return a.emitError("skills match", &skills.SkillsError{Msg: "limit must be >= 1"}, common.asJSON)
 			}
 
-			homeDir, repo, err := resolveHomeAndRepoFromArg(repoFlag, common.home)
+			homeDir, repo, err := a.resolveHomeAndRepoFromArg(repoFlag, common.home)
 			if err != nil {
 				return a.emitError("skills match", err, common.asJSON)
 			}
 
-			selectedHarnesses, err := resolveOptionalHarnessesWithEnv(cmd.Flags(), harnessFlags)
+			selectedHarnesses, err := a.resolveOptionalHarnessesWithEnv(cmd.Flags(), harnessFlags)
 			if err != nil {
 				return a.emitError("skills match", err, common.asJSON)
 			}
@@ -558,7 +560,7 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 				}
 				var preCfg *config.Config
 				ackPause := "escalated"
-				if resolvedCfg, cerr := config.ResolveWithSources(cmd.Context(), repo, config.LoadOptions{HomeDir: homeDir}); cerr == nil && resolvedCfg != nil && resolvedCfg.Config != nil {
+				if resolvedCfg, cerr := config.ResolveWithSources(cmd.Context(), repo, a.loadOpts(homeDir)); cerr == nil && resolvedCfg != nil && resolvedCfg.Config != nil {
 					preCfg = resolvedCfg.Config
 					ackPause = preCfg.EffectiveCoordinatorAckPause()
 				}
@@ -567,6 +569,7 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 					Domains:          requestedDomains,
 					Harnesses:        selectedHarnesses,
 					HomeDir:          homeDir,
+					Env:              a.envMap(),
 					Limit:            skills.Int(effectiveLimit),
 					CacheDirOverride: strings.TrimSpace(cacheDirFlag),
 					Config:           preCfg,
@@ -595,7 +598,7 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 				ackPause := "escalated"
 				coordModelRouting := ""
 				var cfg *config.Config
-				if resolvedCfg, cerr := config.ResolveWithSources(cmd.Context(), repo, config.LoadOptions{HomeDir: homeDir}); cerr == nil && resolvedCfg != nil && resolvedCfg.Config != nil {
+				if resolvedCfg, cerr := config.ResolveWithSources(cmd.Context(), repo, a.loadOpts(homeDir)); cerr == nil && resolvedCfg != nil && resolvedCfg.Config != nil {
 					cfg = resolvedCfg.Config
 					ackPause = cfg.EffectiveCoordinatorAckPause()
 					coordModelRouting = cfg.Specialists.CoordinatorModelRouting
@@ -604,6 +607,7 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 				opts := skills.MatchFromDiffOptions{
 					Harnesses:            selectedHarnesses,
 					HomeDir:              homeDir,
+					Env:                  a.envMap(),
 					Limit:                skills.Int(effectiveLimit),
 					CacheDirOverride:     strings.TrimSpace(cacheDirFlag),
 					PrevSHA:              strings.TrimSpace(prevSHAFlag),
@@ -617,6 +621,7 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 					listOpts := findings.ListOptions{
 						StatusFilter: "all",
 						HomeDir:      homeDir,
+						Env:          a.envMap(),
 					}
 					if br, berr := gitutil.CurrentBranch(cmd.Context(), repo); berr == nil {
 						if br = strings.TrimSpace(br); br != "" && br != "HEAD" {
@@ -641,7 +646,7 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 					coordModelRouting = routing.CoordinatorModelRouting
 				}
 				if cfg != nil {
-					augmentDiffRoutingWithSimplify(
+					a.augmentDiffRoutingWithSimplify(
 						cmd.Context(),
 						repo,
 						cfg,
@@ -763,6 +768,7 @@ func (a *App) newSkillsMatchCommand() *cobra.Command {
 				RepoRoot:       repo,
 				Harnesses:      selectedHarnesses,
 				HomeDir:        homeDir,
+				Env:            a.envMap(),
 				IncludeManaged: false,
 			})
 			if err != nil {
@@ -960,6 +966,7 @@ func (a *App) newSkillsSyncMetadataCommand() *cobra.Command {
 			res, err := skills.SyncRepoSpecialistsMetadata(cmd.Context(), skills.SyncMetadataOptions{
 				RepoRoot: repo,
 				HomeDir:  homeDir,
+				Env:      a.envMap(),
 				DryRun:   common.dryRun,
 			})
 			if err != nil {
@@ -1046,8 +1053,8 @@ func resolveOptionalHarnesses(flags *pflag.FlagSet, rawValues []string) ([]strin
 	return skills.ParseStrictHarnessFilter(rawValues)
 }
 
-func resolveOptionalHarnessesWithEnv(flags *pflag.FlagSet, rawValues []string) ([]string, error) {
-	return skills.ResolveHarnessFilter(rawValues, flags.Changed("harness"), nil)
+func (a *App) resolveOptionalHarnessesWithEnv(flags *pflag.FlagSet, rawValues []string) ([]string, error) {
+	return skills.ResolveHarnessFilter(rawValues, flags.Changed("harness"), a.envMap())
 }
 
 func parseStrictDomainFlags(rawValues []string) ([]string, error) {

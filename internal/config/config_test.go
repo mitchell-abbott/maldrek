@@ -5026,3 +5026,141 @@ func TestWriteUserConfigCreatesOwnerOnlyParentDir(t *testing.T) {
 		t.Errorf("config file perm = %#o, want 0600", perm)
 	}
 }
+
+func TestResolveOptionsEnvHermeticHomeAndTildeExpansion(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	ambientHome := filepath.Join(base, "ambient")
+	sandboxHome := filepath.Join(base, "sandbox")
+	xdgCustom := filepath.Join(base, "xdg-custom")
+	for _, dir := range []string{ambientHome, sandboxHome, xdgCustom} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+	}
+
+	t.Run("expand_user_with_env_posix_and_windows", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := config.ExpandUserWithEnv("~/nested/dir", map[string]string{"HOME": sandboxHome}, "linux")
+		if err != nil {
+			t.Fatalf("ExpandUserWithEnv(linux): %v", err)
+		}
+		if want := filepath.Join(sandboxHome, "nested", "dir"); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+
+		winHome := `C:\Users\tester`
+		gotWin, err := config.ExpandUserWithEnv(`~\cfg`, map[string]string{"USERPROFILE": winHome}, "windows")
+		if err != nil {
+			t.Fatalf("ExpandUserWithEnv(windows USERPROFILE): %v", err)
+		}
+		if want := filepath.Join(winHome, "cfg"); gotWin != want {
+			t.Errorf("got %q, want %q", gotWin, want)
+		}
+
+		gotDrive, err := config.ExpandUserWithEnv("~/cfg", map[string]string{"HOMEDRIVE": "D:", "HOMEPATH": `\home\u`}, "windows")
+		if err != nil {
+			t.Fatalf("ExpandUserWithEnv(windows HOMEDRIVE+HOMEPATH): %v", err)
+		}
+		if want := filepath.Join(`D:\home\u`, "cfg"); gotDrive != want {
+			t.Errorf("got %q, want %q", gotDrive, want)
+		}
+
+		if _, err := config.ExpandUserWithEnv("~/cfg", map[string]string{}, "linux"); err == nil {
+			t.Errorf("expected error expanding '~' with empty explicit env")
+		}
+	})
+
+	t.Run("resolve_optional_home_dir_with_env", func(t *testing.T) {
+		t.Parallel()
+
+		empty, err := config.ResolveOptionalHomeDirWithEnv("", map[string]string{"HOME": sandboxHome}, "linux")
+		if err != nil || empty != "" {
+			t.Fatalf("ResolveOptionalHomeDirWithEnv('') = (%q, %v), want ('', nil)", empty, err)
+		}
+		got, err := config.ResolveOptionalHomeDirWithEnv("~/sub", map[string]string{"HOME": sandboxHome}, "linux")
+		if err != nil {
+			t.Fatalf("ResolveOptionalHomeDirWithEnv('~/sub'): %v", err)
+		}
+		resolvedSandbox, err := fsutil.ResolveExistingPrefix(sandboxHome)
+		if err != nil {
+			t.Fatalf("ResolveExistingPrefix: %v", err)
+		}
+		if want := filepath.Join(resolvedSandbox, "sub"); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("custom_home_differs_from_env_home_masks_ambient_xdg", func(t *testing.T) {
+		t.Parallel()
+
+		opts := config.ResolveOptions{
+			HomeDir: sandboxHome,
+			Env: map[string]string{
+				"HOME":            ambientHome,
+				"XDG_CONFIG_HOME": filepath.Join(ambientHome, ".config"),
+				"XDG_STATE_HOME":  filepath.Join(ambientHome, ".local", "state"),
+			},
+			Platform: "linux",
+		}
+		resolvedSandbox, err := fsutil.ResolveExistingPrefix(sandboxHome)
+		if err != nil {
+			t.Fatalf("ResolveExistingPrefix: %v", err)
+		}
+		ucPath, err := config.UserConfigPath(opts)
+		if err != nil {
+			t.Fatalf("UserConfigPath: %v", err)
+		}
+		if want := filepath.Join(resolvedSandbox, ".config", "maldrek", config.UserConfigFilename); ucPath != want {
+			t.Errorf("UserConfigPath = %q, want %q", ucPath, want)
+		}
+		stateBase, err := config.ExternalStateBase(opts)
+		if err != nil {
+			t.Fatalf("ExternalStateBase: %v", err)
+		}
+		if want := filepath.Join(resolvedSandbox, ".local", "state"); stateBase != want {
+			t.Errorf("ExternalStateBase = %q, want %q", stateBase, want)
+		}
+	})
+
+	t.Run("home_matches_env_home_honors_xdg_config_home", func(t *testing.T) {
+		t.Parallel()
+
+		opts := config.ResolveOptions{
+			HomeDir: sandboxHome,
+			Env: map[string]string{
+				"HOME":            sandboxHome,
+				"XDG_CONFIG_HOME": xdgCustom,
+			},
+			Platform: "linux",
+		}
+		ucPath, err := config.UserConfigPath(opts)
+		if err != nil {
+			t.Fatalf("UserConfigPath: %v", err)
+		}
+		if want := filepath.Join(xdgCustom, "maldrek", config.UserConfigFilename); ucPath != want {
+			t.Errorf("UserConfigPath = %q, want %q", ucPath, want)
+		}
+	})
+
+	t.Run("partial_env_without_home_honors_explicit_xdg", func(t *testing.T) {
+		t.Parallel()
+
+		opts := config.ResolveOptions{
+			HomeDir: sandboxHome,
+			Env: map[string]string{
+				"XDG_CONFIG_HOME": xdgCustom,
+			},
+			Platform: "linux",
+		}
+		ucPath, err := config.UserConfigPath(opts)
+		if err != nil {
+			t.Fatalf("UserConfigPath: %v", err)
+		}
+		if want := filepath.Join(xdgCustom, "maldrek", config.UserConfigFilename); ucPath != want {
+			t.Errorf("UserConfigPath = %q, want %q", ucPath, want)
+		}
+	})
+}

@@ -12,14 +12,16 @@ import (
 	"testing"
 )
 
-// TestTestGitFixtureASTContract enforces six structural AST rules across
+// TestTestGitFixtureASTContract enforces eight structural AST rules across
 // *_test.go files outside minimal, stale-checked allowlists:
 //  1. Raw exec.Command("git", ...) / exec.CommandContext(..., "git", ...) calls.
 //  2. Direct "init" arguments on git-runner calls (use testutil.CloneGitRepo / CloneSeededGitRepo).
 //  3. Trailing "rev-parse", "HEAD" args on git-runner calls (use testutil.HeadOIDPureFS).
 //  4. Single-ref "checkout", "-b", <branch> or "switch", "-c", <branch> args on git-runner calls (use testutil.SetBranchPureFS).
 //  5. In-test exec.Command("go", "build", ...) / exec.CommandContext(..., "go", "build", ...).
-//  6. Top-level env-free func Test*(t *testing.T) functions must call t.Parallel() in their top-level body.
+//  6. Top-level env-free func Test*(t *testing.T) functions must call t.Parallel() in their top-level body (recognizing t.Chdir alongside os.Chdir/Setenv/Unsetenv).
+//  7. Ambient env (t.Setenv/os.Setenv/os.Unsetenv) and CWD (os.Chdir/t.Chdir) mutations in internal/cli/*_test.go must be allowlisted (use cli.App{Env: ...} and App.RunWithProgram).
+//  8. Non-parallel t.Run closures inside for/range loops calling heavy git/repo fixture builders must be allowlisted.
 func TestTestGitFixtureASTContract(t *testing.T) {
 	t.Parallel()
 	root := repoRootForContractTest(t)
@@ -39,12 +41,32 @@ func TestTestGitFixtureASTContract(t *testing.T) {
 		"internal/findings/findings_test.go:TestListFindingsSymlinkAndJunctionRefusal":                    "mutates package-level simulated junction hook",
 		"tools/bump-version/bump_test.go:TestAtomicPrevalidationAndRollbackOnMidWriteFailure":             "mutates package-level atomicWriteInRootFn hook",
 	}
+	allowedCLIEnvMutationTests := map[string]string{
+		"internal/cli/cli_test.go:TestLegacyInvocationCWDAndEmptyPATHFastPaths": "tests empty process PATH fast path proving zero git subprocess lookup",
+	}
+	allowedCLIChdirTests := map[string]string{
+		"internal/cli/cli_test.go:TestLegacyInvocationCWDAndEmptyPATHFastPaths":                  "tests t.Chdir CWD behavior for legacy fast path and install-global --home isolation",
+		"internal/cli/hooks_cli_test.go:TestHooksGuardAndCheckCompactionEmptyRepoFallsBackToCwd": "tests --repo empty fallback to CWD '.'",
+		"internal/cli/pr2_cli_test.go:TestMultiValueNargsPlusFlagsAndDetectRecommendedCommand":   "tests default [repo] = '.' CWD behavior",
+		"internal/cli/skills_tailor_cli_test.go:TestSkillsPromoteCWDCollisionAndReservedSlugs":   "tests CWD file named 'backend' does not shadow domain promote",
+	}
+	allowedSerialFixtureLoops := map[string]string{
+		"internal/hooks/compact_test.go:TestBatch2ACompactReminderProfileActionsAndHints":                         "pre-existing profile loop outside Slice 5B scope; each iteration creates its own repo/home",
+		"internal/hooks/compact_test.go:TestCompactReminder_CoordinatorModelRoutingActionMatrix":                  "pre-existing routing/profile matrix loop outside Slice 5B scope; each iteration creates its own repo/home",
+		"internal/hooks/git_run_test.go:TestPreCommitAutoFixVerifyReceiptProfiles":                                "pre-existing profile loop outside Slice 5B scope; each iteration creates its own repo/home",
+		"internal/hooks/guard_test.go:TestHooksTriStateGuardsBranchApprovalAndZeroHaltStandard":                   "pre-existing tri-state mode loop outside Slice 5B scope; each iteration creates its own repo/home",
+		"internal/hooks/guard_workflow_test.go:TestHooksWorkflowStateLocalDefaultBranchParityAndNegativeControls": "pre-existing default_branch loop outside Slice 5B scope; each iteration creates its own repo/home",
+		"internal/installer/init_test.go:TestInitRepoArchitectHandoffProfilesAndNoArchitectHandoff":               "pre-existing profile/flag loop outside Slice 5B scope; each iteration creates its own TempDir repo/home",
+	}
 
 	hitGitAllowlist := make(map[string]bool, len(allowedGitFixtureSites))
 	hitHeadOIDAllowlist := make(map[string]bool, len(allowedHeadOIDRevParseSites))
 	hitBranchCreateAllowlist := make(map[string]bool, len(allowedBranchCreateSites))
 	hitGoBuildAllowlist := make(map[string]bool, len(allowedGoBuildSites))
 	hitSerialAllowlist := make(map[string]bool, len(allowedSerialTests))
+	hitCLIEnvAllowlist := make(map[string]bool, len(allowedCLIEnvMutationTests))
+	hitCLIChdirAllowlist := make(map[string]bool, len(allowedCLIChdirTests))
+	hitSerialFixtureLoopAllowlist := make(map[string]bool, len(allowedSerialFixtureLoops))
 
 	var testFiles []string
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
@@ -114,8 +136,11 @@ func TestTestGitFixtureASTContract(t *testing.T) {
 		return fn.Type.Params.List[0].Names[0].Name, true
 	}
 
-	hasTopLevelParallel := func(fn *ast.FuncDecl, paramName string) bool {
-		for _, stmt := range fn.Body.List {
+	hasBlockTopLevelParallel := func(body *ast.BlockStmt, paramName string) bool {
+		if body == nil || paramName == "" {
+			return false
+		}
+		for _, stmt := range body.List {
 			es, ok := stmt.(*ast.ExprStmt)
 			if !ok {
 				continue
@@ -133,6 +158,57 @@ func TestTestGitFixtureASTContract(t *testing.T) {
 			}
 		}
 		return false
+	}
+	hasTopLevelParallel := func(fn *ast.FuncDecl, paramName string) bool {
+		return hasBlockTopLevelParallel(fn.Body, paramName)
+	}
+	funcLitTestingTParam := func(fl *ast.FuncLit) string {
+		if fl == nil || fl.Type == nil || fl.Type.Params == nil {
+			return ""
+		}
+		if len(fl.Type.Params.List) != 1 || len(fl.Type.Params.List[0].Names) != 1 {
+			return ""
+		}
+		star, ok := fl.Type.Params.List[0].Type.(*ast.StarExpr)
+		if !ok {
+			return ""
+		}
+		sel, ok := star.X.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "T" {
+			return ""
+		}
+		return fl.Type.Params.List[0].Names[0].Name
+	}
+	heavyFixtureBuilders := map[string]bool{
+		"initGitFixture":              true,
+		"initTestGitRepo":             true,
+		"initProjectRepo":             true,
+		"omcInitGitWithFeatureCommit": true,
+		"cmInitGitRepo":               true,
+		"initWorkflowGitRepo":         true,
+		"initHooksCLIRepo":            true,
+		"installer.InitRepo":          true,
+		"testutil.CloneGitRepo":       true,
+		"testutil.CloneSeededGitRepo": true,
+	}
+	matchHeavyFixtureCall := func(call *ast.CallExpr, imports map[string]string) string {
+		switch fun := call.Fun.(type) {
+		case *ast.Ident:
+			if heavyFixtureBuilders[fun.Name] {
+				return fun.Name
+			}
+		case *ast.SelectorExpr:
+			if pkgID, ok := fun.X.(*ast.Ident); ok {
+				imp := imports[pkgID.Name]
+				if strings.HasSuffix(imp, "/internal/installer") && fun.Sel.Name == "InitRepo" {
+					return "installer.InitRepo"
+				}
+				if strings.HasSuffix(imp, "/internal/testutil") && (fun.Sel.Name == "CloneGitRepo" || fun.Sel.Name == "CloneSeededGitRepo") {
+					return "testutil." + fun.Sel.Name
+				}
+			}
+		}
+		return ""
 	}
 
 	type parsedTestFile struct {
@@ -172,6 +248,9 @@ func TestTestGitFixtureASTContract(t *testing.T) {
 			_, allowlistedHeadOID := allowedHeadOIDRevParseSites[fnKey]
 			_, allowlistedBranchCreate := allowedBranchCreateSites[fnKey]
 			_, allowlistedGoBuild := allowedGoBuildSites[fnKey]
+			_, allowlistedCLIEnv := allowedCLIEnvMutationTests[fnKey]
+			_, allowlistedCLIChdir := allowedCLIChdirTests[fnKey]
+			isCLITestFile := strings.HasPrefix(relFile, "internal/cli/")
 
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
@@ -179,6 +258,46 @@ func TestTestGitFixtureASTContract(t *testing.T) {
 					return true
 				}
 				pos := fset.Position(call.Pos())
+
+				// Rule 7 (internal/cli/*_test.go): ban ambient env mutations and lock Chdir allowlist.
+				if isCLITestFile {
+					if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+						isEnvMut := false
+						isChdirMut := false
+						envCallDesc := ""
+						chdirCallDesc := ""
+						if pkgID, ok := sel.X.(*ast.Ident); ok && imports[pkgID.Name] == "os" {
+							switch sel.Sel.Name {
+							case "Setenv", "Unsetenv":
+								isEnvMut = true
+								envCallDesc = "os." + sel.Sel.Name
+							case "Chdir":
+								isChdirMut = true
+								chdirCallDesc = "os.Chdir"
+							}
+						} else if sel.Sel.Name == "Setenv" && len(call.Args) == 2 {
+							isEnvMut = true
+							envCallDesc = "t.Setenv"
+						} else if sel.Sel.Name == "Chdir" && len(call.Args) == 1 {
+							isChdirMut = true
+							chdirCallDesc = "t.Chdir"
+						}
+						if isEnvMut {
+							if allowlistedCLIEnv {
+								hitCLIEnvAllowlist[fnKey] = true
+							} else {
+								t.Errorf("%s:%d (%s): ambient %s in internal/cli/*_test.go — use cli.App{Env: ...} and App.RunWithProgram instead", relFile, pos.Line, fn.Name.Name, envCallDesc)
+							}
+						}
+						if isChdirMut {
+							if allowlistedCLIChdir {
+								hitCLIChdirAllowlist[fnKey] = true
+							} else {
+								t.Errorf("%s:%d (%s): %s in internal/cli/*_test.go — pass explicit repo paths or justify in allowedCLIChdirTests", relFile, pos.Line, fn.Name.Name, chdirCallDesc)
+							}
+						}
+					}
+				}
 
 				// Rules 1 & 5: direct exec.Command / exec.CommandContext for "git" or "go build".
 				if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
@@ -298,6 +417,10 @@ func TestTestGitFixtureASTContract(t *testing.T) {
 							mutates[name] = true
 							return true
 						}
+						if fun.Sel.Name == "Chdir" && len(call.Args) == 1 {
+							mutates[name] = true
+							return true
+						}
 						if pkgID, ok := fun.X.(*ast.Ident); ok {
 							imp := pf.imports[pkgID.Name]
 							if imp == "os" && (fun.Sel.Name == "Unsetenv" || fun.Sel.Name == "Chdir") {
@@ -342,16 +465,78 @@ func TestTestGitFixtureASTContract(t *testing.T) {
 				if !ok {
 					continue
 				}
-				if mutates[fn.Name.Name] || hasTopLevelParallel(fn, paramName) {
+				fnKey := pf.relFile + ":" + fn.Name.Name
+				if !mutates[fn.Name.Name] && !hasTopLevelParallel(fn, paramName) {
+					if _, allowlisted := allowedSerialTests[fnKey]; allowlisted {
+						hitSerialAllowlist[fnKey] = true
+					} else {
+						pos := fset.Position(fn.Pos())
+						t.Errorf("%s:%d (%s): env-free top-level test missing t.Parallel() — add t.Parallel() or justify in allowedSerialTests", pf.relFile, pos.Line, fn.Name.Name)
+					}
+				}
+
+				// Rule 8: no non-parallel t.Run closures inside for/range loops calling heavy git/repo fixture builders.
+				if mutates[fn.Name.Name] {
 					continue
 				}
-				fnKey := pf.relFile + ":" + fn.Name.Name
-				if _, allowlisted := allowedSerialTests[fnKey]; allowlisted {
-					hitSerialAllowlist[fnKey] = true
-				} else {
-					pos := fset.Position(fn.Pos())
-					t.Errorf("%s:%d (%s): env-free top-level test missing t.Parallel() — add t.Parallel() or justify in allowedSerialTests", pf.relFile, pos.Line, fn.Name.Name)
-				}
+				_, allowlistedLoop := allowedSerialFixtureLoops[fnKey]
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					var loopBody *ast.BlockStmt
+					switch stmt := n.(type) {
+					case *ast.ForStmt:
+						loopBody = stmt.Body
+					case *ast.RangeStmt:
+						loopBody = stmt.Body
+					default:
+						return true
+					}
+					if loopBody == nil {
+						return false
+					}
+					ast.Inspect(loopBody, func(inner ast.Node) bool {
+						call, ok := inner.(*ast.CallExpr)
+						if !ok || len(call.Args) != 2 {
+							return true
+						}
+						sel, ok := call.Fun.(*ast.SelectorExpr)
+						if !ok || sel.Sel.Name != "Run" {
+							return true
+						}
+						fl, ok := call.Args[1].(*ast.FuncLit)
+						if !ok || fl.Body == nil {
+							return true
+						}
+						subParam := funcLitTestingTParam(fl)
+						if subParam == "" || hasBlockTopLevelParallel(fl.Body, subParam) {
+							return false
+						}
+						matchedBuilder := ""
+						ast.Inspect(fl.Body, func(bn ast.Node) bool {
+							if matchedBuilder != "" {
+								return false
+							}
+							bcall, ok := bn.(*ast.CallExpr)
+							if !ok {
+								return true
+							}
+							if b := matchHeavyFixtureCall(bcall, pf.imports); b != "" {
+								matchedBuilder = b
+								return false
+							}
+							return true
+						})
+						if matchedBuilder != "" {
+							if allowlistedLoop {
+								hitSerialFixtureLoopAllowlist[fnKey] = true
+							} else {
+								pos := fset.Position(call.Pos())
+								t.Errorf("%s:%d (%s): non-parallel t.Run inside loop calls heavy fixture builder %s — add t.Parallel() (use testutil.CopyRepoDir / CloneSeededGitRepo) or justify in allowedSerialFixtureLoops", pf.relFile, pos.Line, fn.Name.Name, matchedBuilder)
+							}
+						}
+						return false
+					})
+					return true
+				})
 			}
 		}
 	}
@@ -373,4 +558,7 @@ func TestTestGitFixtureASTContract(t *testing.T) {
 	checkStaleAllowlist("allowedBranchCreateSites", allowedBranchCreateSites, hitBranchCreateAllowlist)
 	checkStaleAllowlist("allowedGoBuildSites", allowedGoBuildSites, hitGoBuildAllowlist)
 	checkStaleAllowlist("allowedSerialTests", allowedSerialTests, hitSerialAllowlist)
+	checkStaleAllowlist("allowedCLIEnvMutationTests", allowedCLIEnvMutationTests, hitCLIEnvAllowlist)
+	checkStaleAllowlist("allowedCLIChdirTests", allowedCLIChdirTests, hitCLIChdirAllowlist)
+	checkStaleAllowlist("allowedSerialFixtureLoops", allowedSerialFixtureLoops, hitSerialFixtureLoopAllowlist)
 }

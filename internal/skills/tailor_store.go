@@ -392,11 +392,11 @@ func equalResolvedPathForOS(a, b, plat string) bool {
 	return ca == cb
 }
 
-func isContainedInResolvedHome(candidate, resolvedHome string) bool {
+func isContainedInResolvedHomeWithEnv(candidate, resolvedHome string, env map[string]string, plat string) bool {
 	if strings.TrimSpace(candidate) == "" || strings.TrimSpace(resolvedHome) == "" {
 		return false
 	}
-	expanded, err := config.ExpandUser(candidate)
+	expanded, err := config.ExpandUserWithEnv(candidate, env, plat)
 	if err != nil {
 		return false
 	}
@@ -405,6 +405,27 @@ func isContainedInResolvedHome(candidate, resolvedHome string) bool {
 		resolvedCand = filepath.Clean(expanded)
 	}
 	return fsutil.IsWithinRoot(resolvedHome, resolvedCand)
+}
+
+func isContainedInResolvedHome(candidate, resolvedHome string) bool {
+	return isContainedInResolvedHomeWithEnv(candidate, resolvedHome, nil, "")
+}
+
+func lookupTailorEnvHome(env map[string]string, plat string) string {
+	if fsutil.IsWindowsPlatform(plat) {
+		if up := strings.TrimSpace(env["USERPROFILE"]); up != "" {
+			return up
+		}
+	}
+	if h := strings.TrimSpace(env["HOME"]); h != "" {
+		return h
+	}
+	if fsutil.IsWindowsPlatform(plat) {
+		if d, p := strings.TrimSpace(env["HOMEDRIVE"]), strings.TrimSpace(env["HOMEPATH"]); d != "" && p != "" {
+			return d + p
+		}
+	}
+	return ""
 }
 
 func osNativeCacheSubdir(homeDir, plat string) string {
@@ -481,23 +502,45 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 	}
 
 	if opts.Env != nil {
+		envHome := lookupTailorEnvHome(opts.Env, plat)
+		rawOptHome := strings.TrimSpace(opts.HomeDir)
+		if rawOptHome != "" && envHome != "" {
+			if expOpt, expErr := config.ExpandUserWithEnv(rawOptHome, opts.Env, plat); expErr == nil {
+				resolvedOptHome := filepath.Clean(expOpt)
+				if r, rerr := fsutil.ResolveExistingPrefix(expOpt); rerr == nil {
+					resolvedOptHome = r
+				}
+				resolvedEnvHome := filepath.Clean(envHome)
+				if r, rerr := fsutil.ResolveExistingPrefix(envHome); rerr == nil {
+					resolvedEnvHome = r
+				}
+				if !equalResolvedPathForOS(resolvedOptHome, resolvedEnvHome, plat) {
+					if fsutil.IsWindowsPlatform(plat) {
+						if localApp := strings.TrimSpace(opts.Env["LOCALAPPDATA"]); isTrulyAbsoluteEnvPathForOS(localApp, plat) && isContainedInResolvedHomeWithEnv(localApp, resolvedOptHome, opts.Env, plat) {
+							return validateCacheBaseDirWithEnv(localApp, "LOCALAPPDATA", opts.Env, plat)
+						}
+					} else {
+						if xdg := strings.TrimSpace(opts.Env["XDG_CACHE_HOME"]); isTailorEnvPathAbsForOS(xdg, plat) && isContainedInResolvedHomeWithEnv(xdg, resolvedOptHome, opts.Env, plat) {
+							return validateCacheBaseDirWithEnv(xdg, "XDG_CACHE_HOME", opts.Env, plat)
+						}
+					}
+					return validateCacheBaseDirWithEnv(osNativeCacheSubdir(resolvedOptHome, plat), "home cache directory", opts.Env, plat)
+				}
+			}
+		}
+
 		if fsutil.IsWindowsPlatform(plat) {
 			if localApp := strings.TrimSpace(opts.Env["LOCALAPPDATA"]); isTrulyAbsoluteEnvPathForOS(localApp, plat) {
-				return validateCacheBaseDir(localApp, "LOCALAPPDATA")
+				return validateCacheBaseDirWithEnv(localApp, "LOCALAPPDATA", opts.Env, plat)
 			}
 		} else {
 			if xdg := strings.TrimSpace(opts.Env["XDG_CACHE_HOME"]); isTailorEnvPathAbsForOS(xdg, plat) {
-				return validateCacheBaseDir(xdg, "XDG_CACHE_HOME")
+				return validateCacheBaseDirWithEnv(xdg, "XDG_CACHE_HOME", opts.Env, plat)
 			}
 		}
-		homeRaw := strings.TrimSpace(opts.HomeDir)
+		homeRaw := rawOptHome
 		if homeRaw == "" {
-			if fsutil.IsWindowsPlatform(plat) {
-				homeRaw = strings.TrimSpace(opts.Env["USERPROFILE"])
-			}
-			if homeRaw == "" {
-				homeRaw = strings.TrimSpace(opts.Env["HOME"])
-			}
+			homeRaw = envHome
 		}
 		if homeRaw == "" {
 			return "", newSkillsError("unable to determine user cache directory from explicit environment")
@@ -507,13 +550,6 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 		}
 		if strings.HasPrefix(homeRaw, "~") {
 			if homeRaw == "~" || strings.HasPrefix(homeRaw, "~/") || strings.HasPrefix(homeRaw, `~\`) {
-				var envHome string
-				if fsutil.IsWindowsPlatform(plat) {
-					envHome = strings.TrimSpace(opts.Env["USERPROFILE"])
-				}
-				if envHome == "" {
-					envHome = strings.TrimSpace(opts.Env["HOME"])
-				}
 				if envHome == "" {
 					return "", newSkillsError("unable to expand '~' in home directory %q from explicit environment (HOME/USERPROFILE not set)", prescreens.RedactSecretsInText(homeRaw))
 				}
@@ -526,7 +562,7 @@ func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
 				return "", newSkillsError("unsupported tilde user expansion in home directory %q under explicit environment", prescreens.RedactSecretsInText(homeRaw))
 			}
 		}
-		return validateCacheBaseDir(osNativeCacheSubdir(homeRaw, plat), "home cache directory")
+		return validateCacheBaseDirWithEnv(osNativeCacheSubdir(homeRaw, plat), "home cache directory", opts.Env, plat)
 	}
 
 	rawRealHome, realHomeErr := os.UserHomeDir()
@@ -642,15 +678,19 @@ func resolveTailorCacheRootWithEnv(overrideCacheDir string, lookupEnv func(strin
 	return finishTailoredCacheRoot(base)
 }
 
-func validateCacheBaseDir(raw, label string) (string, error) {
+func validateCacheBaseDirWithEnv(raw, label string, env map[string]string, plat string) (string, error) {
 	if strings.ContainsRune(raw, 0) {
 		return "", newSkillsError("invalid %s: contains NUL byte", label)
 	}
-	expanded, err := config.ExpandUser(raw)
+	expanded, err := config.ExpandUserWithEnv(raw, env, plat)
 	if err != nil {
 		return "", wrapSkillsError(err, "unable to expand %s %q: %v", label, prescreens.RedactSecretsInText(raw), err)
 	}
 	return validateDirPathNoSymlinkLeaf(expanded, label)
+}
+
+func validateCacheBaseDir(raw, label string) (string, error) {
+	return validateCacheBaseDirWithEnv(raw, label, nil, "")
 }
 
 func validateRepoSpecialistsRelDir(rawRepoDir string) (string, error) {

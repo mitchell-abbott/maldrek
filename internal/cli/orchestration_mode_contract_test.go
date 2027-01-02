@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -677,8 +678,8 @@ func TestOrchestrationModeLocalAndUserOverridesOnStrictRepo(t *testing.T) {
 	}
 
 	// 1-3. Run doctor, skills match, sweep-prep, and baseline checks in parallel while .maldrek.local.toml is in place.
-	// Outer subtest is non-parallel so all read-only checks finish before section 4 removes .maldrek.local.toml.
 	t.Run("local_override_checks", func(t *testing.T) {
+		t.Parallel()
 		// 1. doctor exits 0 with specialists PASS (skipped) despite profile=strict + 0 skills
 		t.Run("doctor", func(t *testing.T) {
 			t.Parallel()
@@ -820,50 +821,57 @@ func TestOrchestrationModeLocalAndUserOverridesOnStrictRepo(t *testing.T) {
 		})
 	})
 
-	// 4. Headless CI without local override (DisableLocal=true, DisableUser=true) still enforces strict policy
-	ciCfg, err := config.Load(ctx, repo, config.LoadOptions{
-		DisableLocal: true,
-		DisableUser:  true,
-		HomeDir:      home,
-	})
-	if err != nil {
-		t.Fatalf("config.Load(CI) failed: %v", err)
-	}
-	if ciCfg.Profile != "strict" || ciCfg.OrchestrationMode != "auto" || !ciCfg.RequireSpecialistSkills {
-		t.Errorf("CI config mismatch: profile=%q mode=%q req=%v",
-			ciCfg.Profile, ciCfg.OrchestrationMode, ciCfg.RequireSpecialistSkills)
-	}
+	// 4. Headless CI without local override (DisableLocal=true, DisableUser=true) still enforces strict policy.
+	// Clone repo so removing .maldrek.local.toml runs in parallel with local_override_checks.
+	t.Run("ci_without_local_override", func(t *testing.T) {
+		t.Parallel()
+		ciRepo := filepath.Join(tmp, "ci_strict_team_repo")
+		testutil.CopyRepoDir(t, repo, ciRepo)
 
-	// Remove .maldrek.local.toml (simulating clean CI checkout) and verify strict FAIL + --allow-missing-specialists WARN
-	if err := os.Remove(filepath.Join(repo, config.LocalConfigFilename)); err != nil {
-		t.Fatalf("remove local config: %v", err)
-	}
-	ciDocFail, err := doctor.RunDoctor(ctx, repo, doctor.DoctorOptions{
-		HomeDir:     home,
-		KitRoot:     kit,
-		DiskUsageFn: omcAmpleDisk,
-	})
-	if err != nil {
-		t.Fatalf("RunDoctor(CI fail) failed: %v", err)
-	}
-	ciSpecFail := omcFindCheck(t, ciDocFail.Checks, "specialists")
-	if ciSpecFail.Status != checks.StatusFail || !strings.Contains(ciSpecFail.Detail, "require_specialist_skills = true") {
-		t.Errorf("CI specialists check expected FAIL, got %+v", ciSpecFail)
-	}
+		ciCfg, err := config.Load(ctx, ciRepo, config.LoadOptions{
+			DisableLocal: true,
+			DisableUser:  true,
+			HomeDir:      home,
+		})
+		if err != nil {
+			t.Fatalf("config.Load(CI) failed: %v", err)
+		}
+		if ciCfg.Profile != "strict" || ciCfg.OrchestrationMode != "auto" || !ciCfg.RequireSpecialistSkills {
+			t.Errorf("CI config mismatch: profile=%q mode=%q req=%v",
+				ciCfg.Profile, ciCfg.OrchestrationMode, ciCfg.RequireSpecialistSkills)
+		}
 
-	ciDocWarn, err := doctor.RunDoctor(ctx, repo, doctor.DoctorOptions{
-		HomeDir:                 home,
-		KitRoot:                 kit,
-		DiskUsageFn:             omcAmpleDisk,
-		AllowMissingSpecialists: true,
+		// Remove .maldrek.local.toml (simulating clean CI checkout) and verify strict FAIL + --allow-missing-specialists WARN
+		if err := os.Remove(filepath.Join(ciRepo, config.LocalConfigFilename)); err != nil {
+			t.Fatalf("remove local config: %v", err)
+		}
+		ciDocFail, err := doctor.RunDoctor(ctx, ciRepo, doctor.DoctorOptions{
+			HomeDir:     home,
+			KitRoot:     kit,
+			DiskUsageFn: omcAmpleDisk,
+		})
+		if err != nil {
+			t.Fatalf("RunDoctor(CI fail) failed: %v", err)
+		}
+		ciSpecFail := omcFindCheck(t, ciDocFail.Checks, "specialists")
+		if ciSpecFail.Status != checks.StatusFail || !strings.Contains(ciSpecFail.Detail, "require_specialist_skills = true") {
+			t.Errorf("CI specialists check expected FAIL, got %+v", ciSpecFail)
+		}
+
+		ciDocWarn, err := doctor.RunDoctor(ctx, ciRepo, doctor.DoctorOptions{
+			HomeDir:                 home,
+			KitRoot:                 kit,
+			DiskUsageFn:             omcAmpleDisk,
+			AllowMissingSpecialists: true,
+		})
+		if err != nil {
+			t.Fatalf("RunDoctor(CI warn) failed: %v", err)
+		}
+		ciSpecWarn := omcFindCheck(t, ciDocWarn.Checks, "specialists")
+		if ciSpecWarn.Status != checks.StatusWarn || !strings.Contains(ciSpecWarn.Detail, "--allow-missing-specialists") {
+			t.Errorf("CI specialists check with allow-missing-specialists expected WARN, got %+v", ciSpecWarn)
+		}
 	})
-	if err != nil {
-		t.Fatalf("RunDoctor(CI warn) failed: %v", err)
-	}
-	ciSpecWarn := omcFindCheck(t, ciDocWarn.Checks, "specialists")
-	if ciSpecWarn.Status != checks.StatusWarn || !strings.Contains(ciSpecWarn.Detail, "--allow-missing-specialists") {
-		t.Errorf("CI specialists check with allow-missing-specialists expected WARN, got %+v", ciSpecWarn)
-	}
 
 	// 5. User-config (~/.config/stewardkit/config.toml) orchestration_mode fallback & precedence
 	t.Run("user_config_fallback_and_precedence", func(t *testing.T) {
@@ -1129,7 +1137,7 @@ func TestOrchestrationModeMatrixSweepPrepSimplify(t *testing.T) {
 	// .maldrek.toml (under --skip-checks) before running its 3 read-only scope subtests in parallel.
 	kit := omcMakeKit(t, tmp)
 	home := filepath.Join(tmp, "home")
-	repo := filepath.Join(tmp, "repo")
+	baseRepo := filepath.Join(tmp, "repo_base")
 	if _, err := installer.InstallGlobal(ctx, installer.InstallGlobalOptions{
 		KitRoot:   kit,
 		HomeDir:   home,
@@ -1153,22 +1161,22 @@ func TestOrchestrationModeMatrixSweepPrepSimplify(t *testing.T) {
 	cfg.Bar.RequireTestsDocParity = false
 	cfg.Hygiene.MinFreeDiskGB = 0
 
-	writeFixtureFile(t, repo, "AGENTS.md", "# Rules\n")
-	writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
-	writeFixtureFile(t, repo, "src/svc.go", "package svc\nfunc check(x int) bool {\n\tif x > 0 {\n\t\treturn true\n\t}\n\treturn false\n}\n")
-	if _, err := config.WriteConfig(repo, cfg, false); err != nil {
+	writeFixtureFile(t, baseRepo, "AGENTS.md", "# Rules\n")
+	writeFixtureFile(t, baseRepo, "docs/intent.md", "# Intent\n")
+	writeFixtureFile(t, baseRepo, "src/svc.go", "package svc\nfunc check(x int) bool {\n\tif x > 0 {\n\t\treturn true\n\t}\n\treturn false\n}\n")
+	if _, err := config.WriteConfig(baseRepo, cfg, false); err != nil {
 		t.Fatal(err)
 	}
-	initGitFixture(t, repo, "main")
-	runGitFixture(t, repo, "add", "-A")
-	runGitFixture(t, repo, "commit", "-m", "initial")
-	testutil.SetBranchPureFS(t, repo, "feat/orch-simplify")
-	writeFixtureFile(t, repo, "src/svc.go", "package svc\nfunc check(x int) bool {\n\tif x > 1 {\n\t\treturn true\n\t}\n\treturn false\n}\n")
-	runGitFixture(t, repo, "add", "-A")
-	runGitFixture(t, repo, "commit", "-m", "update svc")
+	initGitFixture(t, baseRepo, "main")
+	runGitFixture(t, baseRepo, "add", "-A")
+	runGitFixture(t, baseRepo, "commit", "-m", "initial")
+	testutil.SetBranchPureFS(t, baseRepo, "feat/orch-simplify")
+	writeFixtureFile(t, baseRepo, "src/svc.go", "package svc\nfunc check(x int) bool {\n\tif x > 1 {\n\t\treturn true\n\t}\n\treturn false\n}\n")
+	runGitFixture(t, baseRepo, "add", "-A")
+	runGitFixture(t, baseRepo, "commit", "-m", "update svc")
 
 	// Verify doctor validates all 6 bundled skills (incl. maldrek-simplify and maldrek-audit) and skills list excludes them.
-	docRep, err := doctor.RunDoctor(ctx, repo, doctor.DoctorOptions{
+	docRep, err := doctor.RunDoctor(ctx, baseRepo, doctor.DoctorOptions{
 		HomeDir:                 home,
 		KitRoot:                 kit,
 		DiskUsageFn:             omcAmpleDisk,
@@ -1183,7 +1191,7 @@ func TestOrchestrationModeMatrixSweepPrepSimplify(t *testing.T) {
 	if gi := omcFindCheck(t, docRep.Checks, "global_install"); gi.Status != checks.StatusPass || !strings.Contains(gi.Detail, "claude") {
 		t.Errorf("expected global_install PASS for claude with maldrek-simplify, got %+v", gi)
 	}
-	code, listOut, listErr := runCLI(t, nil, "skills", "list", repo, "--home", home, "--json")
+	code, listOut, listErr := runCLI(t, nil, "skills", "list", baseRepo, "--home", home, "--json")
 	if code != 0 {
 		t.Fatalf("skills list --json failed (%d): %s %s", code, listOut, listErr)
 	}
@@ -1197,16 +1205,18 @@ func TestOrchestrationModeMatrixSweepPrepSimplify(t *testing.T) {
 		t.Errorf("expected managed skills (incl. maldrek-simplify) excluded from skills list, got %+v", listPayload.Skills)
 	}
 
-	for i, mode := range []string{"subagents", "auto", "single-agent"} {
-		if i > 0 {
-			cfg.OrchestrationMode = mode
-			if _, err := config.WriteConfig(repo, cfg, true); err != nil {
-				t.Fatal(err)
-			}
+	for _, mode := range []string{"subagents", "auto", "single-agent"} {
+		mode := mode
+		repo := filepath.Join(tmp, "repo_"+strings.ReplaceAll(mode, "-", "_"))
+		testutil.CopyRepoDir(t, baseRepo, repo)
+		modeCfg := cfg
+		modeCfg.OrchestrationMode = mode
+		if _, err := config.WriteConfig(repo, modeCfg, true); err != nil {
+			t.Fatal(err)
 		}
 
-		// Non-parallel outer subtest ensures all 3 parallel read-only scope checks finish before next mode rewrites .maldrek.toml.
 		t.Run("mode_"+mode, func(t *testing.T) {
+			t.Parallel()
 			diffBundle := filepath.Join(tmp, "simplify_"+strings.ReplaceAll(mode, "-", "_")+".md")
 			for _, scopeCase := range []struct {
 				label      string
@@ -1613,29 +1623,84 @@ func TestOrchestrationModeMatrixCleanAndDoctorHygieneChecks(t *testing.T) {
 	}
 }
 
-func TestOrchestrationModeMatrixUpdateNotices(t *testing.T) {
-	t.Setenv("MALDREK_NO_UPDATE_CHECK", "")
-	t.Setenv("CI", "")
+func omcIsolatedUpdateEnv(home string) map[string]string {
+	return map[string]string{
+		"MALDREK_NO_UPDATE_CHECK": "",
+		"CI":                      "",
+		"HOME":                    home,
+		"USERPROFILE":             home,
+		"XDG_STATE_HOME":          filepath.Join(home, ".local", "state"),
+		"LOCALAPPDATA":            filepath.Join(home, "AppData", "Local"),
+		"APPDATA":                 filepath.Join(home, "AppData", "Roaming"),
+	}
+}
 
+func omcWriteSeededUpdateCacheWithEnv(t *testing.T, home string, env map[string]string, rec hygiene.UpdateCacheRecord) string {
+	t.Helper()
+	cachePath, err := hygiene.UpdateCheckCachePath(config.ResolveOptions{HomeDir: home, Env: env})
+	if err != nil {
+		t.Fatalf("UpdateCheckCachePath: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0o700); err != nil {
+		t.Fatalf("MkdirAll cache dir: %v", err)
+	}
+	data, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal cache record: %v", err)
+	}
+	if err := os.WriteFile(cachePath, data, 0o600); err != nil {
+		t.Fatalf("write cache file: %v", err)
+	}
+	return cachePath
+}
+
+func omcRunCompactReminderUpdateJSONWithEnv(t *testing.T, repo, home, event string, env map[string]string) (*hooks.CompactUpdateNotice, string) {
+	t.Helper()
+	var out, errBuf bytes.Buffer
+	app := cli.NewApp(&out, &errBuf)
+	app.Stdin = strings.NewReader(`{}`)
+	app.Env = env
+	code := app.Execute([]string{"hooks", "compact-reminder", repo, "--home", home, "--event", event, "--json"})
+	if code != 0 {
+		t.Fatalf("compact-reminder %s --json exit=%d out=%s err=%s", event, code, out.String(), errBuf.String())
+	}
+	var payload struct {
+		OK           bool                       `json:"ok"`
+		UpdateNotice *hooks.CompactUpdateNotice `json:"update_notice"`
+		Markdown     string                     `json:"reminder_markdown"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+		t.Fatalf("invalid compact-reminder %s JSON: %v\n%s", event, err, out.String())
+	}
+	return payload.UpdateNotice, payload.Markdown
+}
+
+func TestOrchestrationModeMatrixUpdateNotices(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := makeTempDirResolved(t)
 	kit := omcMakeKit(t, tmp)
 	home := filepath.Join(tmp, "home")
 	omcInstallGlobalAll(t, ctx, kit, home)
-	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
-	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
-	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	env := omcIsolatedUpdateEnv(home)
 
-	writeSeededUpdateCache(t, home, hygiene.UpdateCacheRecord{
+	rec := hygiene.UpdateCacheRecord{
 		CheckedAt:     time.Now().UTC().Format(time.RFC3339),
 		LatestVersion: "99.3.0",
 		ReleaseURL:    "https://github.com/mitchell-abbott/maldrek/releases/tag/v99.3.0",
-	})
+	}
+	omcWriteSeededUpdateCacheWithEnv(t, home, env, rec)
+
+	baseRepo := filepath.Join(tmp, "upd_base_repo")
+	omcInitGitWithFeatureCommit(t, baseRepo, "feat/upd-base")
 
 	for _, mode := range []string{"subagents", "auto", "single-agent"} {
 		for _, prof := range []string{"light", "standard", "strict"} {
+			mode, prof := mode, prof
 			t.Run("project_"+mode+"_"+prof, func(t *testing.T) {
+				t.Parallel()
 				repo := filepath.Join(tmp, "upd_proj_"+strings.ReplaceAll(mode, "-", "_")+"_"+prof)
+				testutil.CopyRepoDir(t, baseRepo, repo)
 				zero := 0.0
 				f := false
 				if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
@@ -1648,9 +1713,8 @@ func TestOrchestrationModeMatrixUpdateNotices(t *testing.T) {
 				}); err != nil {
 					t.Fatalf("InitRepo(%s/%s): %v", mode, prof, err)
 				}
-				omcInitGitWithFeatureCommit(t, repo, "feat/upd-"+prof)
 
-				notice, _ := runCompactReminderUpdateJSON(t, repo, home, "SessionStart")
+				notice, _ := omcRunCompactReminderUpdateJSONWithEnv(t, repo, home, "SessionStart", env)
 				if notice == nil || notice.LatestVersion != "99.3.0" {
 					t.Fatalf("[%s/%s] expected update_notice 99.3.0, got %+v", mode, prof, notice)
 				}
@@ -1659,13 +1723,17 @@ func TestOrchestrationModeMatrixUpdateNotices(t *testing.T) {
 	}
 
 	t.Run("global_and_excluded_modes", func(t *testing.T) {
-		globalDir := filepath.Join(tmp, "upd_global")
-		if err := os.MkdirAll(globalDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		omcInitGitWithFeatureCommit(t, globalDir, "feat/upd-global")
+		t.Parallel()
+		// Isolated home so writing exclude_paths never races with project_* subtests.
+		geHome := filepath.Join(tmp, "upd_ge_home")
+		omcInstallGlobalAll(t, ctx, kit, geHome)
+		geEnv := omcIsolatedUpdateEnv(geHome)
+		omcWriteSeededUpdateCacheWithEnv(t, geHome, geEnv, rec)
 
-		gNotice, _ := runCompactReminderUpdateJSON(t, globalDir, home, "SessionStart")
+		globalDir := filepath.Join(tmp, "upd_global")
+		testutil.CopyRepoDir(t, baseRepo, globalDir)
+
+		gNotice, _ := omcRunCompactReminderUpdateJSONWithEnv(t, globalDir, geHome, "SessionStart", geEnv)
 		if gNotice == nil || gNotice.LatestVersion != "99.3.0" {
 			t.Fatalf("expected global update_notice 99.3.0, got %+v", gNotice)
 		}
@@ -1675,7 +1743,7 @@ func TestOrchestrationModeMatrixUpdateNotices(t *testing.T) {
 		if err := os.MkdirAll(exclDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: home})
+		ucPath, err := config.UserConfigPath(config.ResolveOptions{HomeDir: geHome, Env: geEnv})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1687,7 +1755,7 @@ func TestOrchestrationModeMatrixUpdateNotices(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		eNotice, _ := runCompactReminderUpdateJSON(t, exclDir, home, "SessionStart")
+		eNotice, _ := omcRunCompactReminderUpdateJSONWithEnv(t, exclDir, geHome, "SessionStart", geEnv)
 		if eNotice != nil {
 			t.Fatalf("expected excluded mode to suppress update_notice, got %+v", eNotice)
 		}

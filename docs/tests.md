@@ -92,6 +92,8 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestInitGitHooksUpgradesLegacyShims`: Verifies `init` upgrades legacy `stewardkit` Git hook shims to `maldrek` managed hook markers and removes the legacy marker.
 - `TestSyncCLICoexistingCustomHookPreservedAndSharedConfigIsolation`: Verifies CLI `sync` preserves coexisting custom legacy Copilot and Kiro hook JSON files untouched and forwards shared-only config into repo specialist metadata syncing so local overrides cannot relax `model_floor_enforcement`.
 - `TestCLIHelperMain`: Dispatches in-process helper subprocess execution when the CLI helper environment variable is set for tests that invoke the compiled test binary.
+- `TestLegacyInvocationCWDAndEmptyPATHFastPaths`: Verifies legacy `stewardkit` invocation skips Git subprocess lookup when already healed even with an empty process `PATH`, and `install-global --home` leaves an ambient working-directory legacy pre-commit hook untouched.
+- `TestAppEnvInjectionHermeticIsolation`: Verifies injected `cli.App.Env` isolates user config resolution cleanly across parallel CLI invocations and that an explicit `--home` sandbox overrides ambient excluded-mode config from the injected environment.
 
 ### internal/cli/config_matrix_contract_test.go
 
@@ -179,6 +181,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestSkillsCacheCLI`: Verifies `skills cache` default listing in JSON and human table modes (including flags before subcommand), `skills cache prune` removing stale and invalid entries while retaining fresh entries, `skills cache clear` removing cached skills without mutating repository files, subsequent empty-cache listing, and Excluded Mode fail-closed errors.
 - `TestSkillsTailorRound2CLIRegressions`: Verifies CLI regressions covering hermetic `--home` isolation, pre-expansion trailing-separator rejection on `tailor-brief --out` and `validate`, fail-closed empty `--harness` and `--harnesses` handling across `promote`, `list`, and `match`, nonexistent `--repo` failure in `cache clear` and `promote`, CWD file-shadowing immunity for domain promotion, invalid or reserved domain slug error routing, and `skills sync-metadata` CLI behavior (`--dry-run`, live JSON and table output, idempotency, secret redaction, and `storage = "cache"` fail-closed handling).
 - `TestSkillsValidateBatchCLI`: Verifies `maldrek skills validate --all-repo` and `--all-cache` (with `--cache-dir` and `--strict-fingerprint`) across human and JSON outputs, empty stores, failing entries, Global Mode `--all-repo` refusal, Excluded Mode fail-closed errors, and usage-error rejection of incompatible flag combinations.
+- `TestSkillsPromoteCWDCollisionAndReservedSlugs`: Verifies a working-directory file named `backend` does not shadow domain promotion in `skills promote` and that invalid or reserved domain slugs route to domain-slug validation errors.
 
 ### internal/cli/spec_cli_test.go
 
@@ -225,7 +228,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 
 ### internal/cli/test_git_fixture_contract_test.go
 
-- `TestTestGitFixtureASTContract`: Enforces via Go AST inspection across repository test files that raw `exec.Command` or `exec.CommandContext` git calls, direct git-runner `init` arguments, trailing `rev-parse HEAD` calls (in favor of `testutil.HeadOIDPureFS`), single-ref `checkout -b` or `switch -c` calls (in favor of `testutil.SetBranchPureFS`), in-test `go build` subprocesses, and env-free top-level tests omitting `t.Parallel()` are blocked outside minimal stale-checked allowlists.
+- `TestTestGitFixtureASTContract`: Enforces via Go AST inspection across repository test files that raw `exec.Command` or `exec.CommandContext` git calls, direct git-runner `init` arguments, trailing `rev-parse HEAD` calls (in favor of `testutil.HeadOIDPureFS`), single-ref `checkout -b` or `switch -c` calls (in favor of `testutil.SetBranchPureFS`), in-test `go build` subprocesses, env-free top-level tests omitting `t.Parallel()`, ambient `t.Setenv`, `os.Setenv`, `os.Unsetenv`, `os.Chdir`, or `t.Chdir` calls in `internal/cli/*_test.go` (Rule 7), and non-parallel `t.Run` closures inside loops invoking heavy git/repo fixture builders (Rule 8) are blocked outside minimal stale-checked allowlists.
 
 ### internal/cli/wave1_contracts_test.go
 
@@ -294,6 +297,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestDetectGitContextPureFSNonGitAndCancelledCtx`: Verifies `DetectGitContext` returns the non-git default fallback for non-git directories and cancelled contexts using pure-FS checks without falling back to git subprocesses.
 - `TestHygienePostTaskKeysDefaultsValidationPrecedenceSerializationAndBackfill`: Verifies non-profile-varying defaults for `hygiene.auto_clean_on_delivery`, `hygiene.receipt_ttl_days`, `hygiene.update_check`, and `hygiene.update_check_ttl_hours`, valid zero-TTL disabling and `RedactedCopy` preservation, fail-closed type and range validation across project, user, and local layers, full precedence order (`default -> user -> shared -> local`), `DumpUserConfig` omission semantics, and idempotent project and user TOML backfill.
 - `TestWriteUserConfigCreatesOwnerOnlyParentDir`: Verifies `WriteUserConfig` creates missing parent directories with owner-only permissions and writes the user config file with owner-only permissions on POSIX platforms.
+- `TestResolveOptionsEnvHermeticHomeAndTildeExpansion`: Verifies `ExpandUserWithEnv` and `ResolveOptionalHomeDirWithEnv` expand leading tildes across POSIX and Windows environment variables, mask ambient XDG paths when a custom `HomeDir` differs from the environment home, and continue honoring explicit XDG overrides when `HomeDir` matches or `HOME` is omitted.
 
 ### internal/config/jsonschema_test.go
 
@@ -1273,6 +1277,7 @@ Every Go unit, integration, and contract test in `maldrek` paired with the appli
 - `TestRunGitWithEnvAndStdin`: Verifies `RunGitWithEnv` applies caller environment overrides and `RunGitWithStdin` pipes stdin to `git hash-object` with output matching `ComputeGitBlobOIDSHA1`.
 - `TestComputeGitBlobOIDSHA1`: Verifies `ComputeGitBlobOIDSHA1` computes canonical lowercase hex SHA-1 git blob object IDs for empty and text payloads.
 - `TestHeadOIDPureFS`: Verifies `HeadOIDPureFS` resolves the current commit object ID directly from git metadata files for branch refs, packed refs, and detached HEAD without spawning git.
+- `TestCopyRepoDirCopiesAndIsolates`: Verifies `CopyRepoDir` clones a seeded repository with matching HEAD commit, isolates subsequent copy mutations from the source directory, and materializes copied Git object files as writable.
 
 ### internal/timeutil/timeutil_test.go
 

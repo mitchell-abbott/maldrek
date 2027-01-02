@@ -3380,11 +3380,11 @@ func ComputeTierCharge(costs []int, rebate int, levyPct int) int {
 }
 `
 
-	// Build one shared git repo once (single InitRepo + git init + 2 commits), then switch
-	// .maldrek.toml between standard -> light -> strict with a single `git commit -am` per
-	// profile so Windows CI avoids 2 redundant InitRepo + 16 redundant git subprocess spawns.
-	repo := filepath.Join(tmpDir, "dedup_repo")
-	if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
+	// Build one shared git repo once (single InitRepo + git init + 2 commits), then clone per
+	// profile via testutil.CopyRepoDir so all 3 profile subtests run in parallel without redundant
+	// InitRepo + git init subprocess spawns.
+	baseRepo := filepath.Join(tmpDir, "dedup_repo")
+	if _, err := installer.InitRepo(ctx, baseRepo, installer.InitOptions{
 		Profile:               omcStrPtr("standard"),
 		Harnesses:             []string{"claude"},
 		DefaultBranch:         omcStrPtr("main"),
@@ -3394,24 +3394,24 @@ func ComputeTierCharge(costs []int, rebate int, levyPct int) int {
 	}); err != nil {
 		t.Fatalf("InitRepo(standard) failed: %v", err)
 	}
-	writeFixtureFile(t, repo, "pkg/calc/base.go", origCode)
-	cmInitGitRepo(t, repo, "main", true)
-	testutil.SetBranchPureFS(t, repo, "feat/dedup")
-	writeFixtureFile(t, repo, "pkg/billing/clone.go", cloneCode)
-	runGitFixture(t, repo, "add", "-A")
-	runGitFixture(t, repo, "commit", "-m", "add renamed clone")
-	if _, err := findings.CompleteBranch(ctx, repo, findings.CompleteOptions{
+	writeFixtureFile(t, baseRepo, "pkg/calc/base.go", origCode)
+	cmInitGitRepo(t, baseRepo, "main", true)
+	testutil.SetBranchPureFS(t, baseRepo, "feat/dedup")
+	writeFixtureFile(t, baseRepo, "pkg/billing/clone.go", cloneCode)
+	runGitFixture(t, baseRepo, "add", "-A")
+	runGitFixture(t, baseRepo, "commit", "-m", "add renamed clone")
+	if _, err := findings.CompleteBranch(ctx, baseRepo, findings.CompleteOptions{
 		Branch:  omcStrPtr("feat/dedup"),
 		Summary: "Completed feat/dedup for delivery test",
 		HomeDir: home,
 	}); err != nil {
 		t.Fatalf("CompleteBranch(feat/dedup) failed: %v", err)
 	}
-	runGitFixture(t, repo, "add", "docs/findings.md")
-	runGitFixture(t, repo, "commit", "-m", "stamp findings completion")
+	runGitFixture(t, baseRepo, "add", "docs/findings.md")
+	runGitFixture(t, baseRepo, "commit", "-m", "stamp findings completion")
 
 	// 1. Profile matrix: standard & strict run dedup_prescreen as advisory WARN (never FAIL, never perf escalation); light skips it.
-	for i, tc := range []struct {
+	for _, tc := range []struct {
 		profile    string
 		wantStatus string
 		wantDetail string
@@ -3420,7 +3420,10 @@ func ComputeTierCharge(costs []int, rebate int, levyPct int) int {
 		{"light", checks.StatusPass, "simplify.dedup_prescreen = false"},
 		{"strict", checks.StatusWarn, "advisory duplication warning"},
 	} {
-		if i > 0 {
+		tc := tc
+		repo := filepath.Join(tmpDir, "dedup_repo_"+tc.profile)
+		testutil.CopyRepoDir(t, baseRepo, repo)
+		if tc.profile != "standard" {
 			cfg, err := config.DefaultConfigForProfile(tc.profile)
 			if err != nil {
 				t.Fatal(err)
@@ -3435,8 +3438,8 @@ func ComputeTierCharge(costs []int, rebate int, levyPct int) int {
 			runGitFixture(t, repo, "commit", "-am", "switch profile to "+tc.profile)
 		}
 
-		// Non-parallel outer subtest ensures all parallel read-only checks finish before the next profile mutates .maldrek.toml.
 		t.Run("profile_"+tc.profile, func(t *testing.T) {
+			t.Parallel()
 			t.Run("check_bar", func(t *testing.T) {
 				t.Parallel()
 				barRep, err := checkbar.RunCheckBar(ctx, repo, checkbar.Options{HomeDir: home})
@@ -3535,18 +3538,18 @@ func TestConfigMatrixSweepPrepSimplifyProfilesAndExcludedMode(t *testing.T) {
 	t.Parallel()
 	tmpDir := makeTempDirResolved(t)
 
-	// Build one shared git repo once; each profile only rewrites .maldrek.toml (under --skip-checks)
-	// before running its read-only diff + baseline subtests in parallel.
+	// Build one shared git repo once; clone per profile via testutil.CopyRepoDir so all
+	// 3 profile subtests run in parallel.
 	home := filepath.Join(tmpDir, "home")
-	repo := filepath.Join(tmpDir, "repo")
+	baseRepo := filepath.Join(tmpDir, "repo")
 	if err := os.MkdirAll(home, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeFixtureFile(t, repo, "AGENTS.md", "# Rules\n")
-	writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
-	writeFixtureFile(t, repo, "ignored/skip.go", "package ignored\nfunc igRed(x int) bool { if x > 0 { return true }; return false }\n")
-	writeFixtureFile(t, repo, "exempt/skip.go", "package exempt\nfunc exRed(x int) bool { if x > 0 { return true }; return false }\n")
-	writeFixtureFile(t, repo, "src/core.go", "package core\nfunc keepRed(x int) bool {\n\tif x > 0 {\n\t\treturn true\n\t}\n\treturn false\n}\n")
+	writeFixtureFile(t, baseRepo, "AGENTS.md", "# Rules\n")
+	writeFixtureFile(t, baseRepo, "docs/intent.md", "# Intent\n")
+	writeFixtureFile(t, baseRepo, "ignored/skip.go", "package ignored\nfunc igRed(x int) bool { if x > 0 { return true }; return false }\n")
+	writeFixtureFile(t, baseRepo, "exempt/skip.go", "package exempt\nfunc exRed(x int) bool { if x > 0 { return true }; return false }\n")
+	writeFixtureFile(t, baseRepo, "src/core.go", "package core\nfunc keepRed(x int) bool {\n\tif x > 0 {\n\t\treturn true\n\t}\n\treturn false\n}\n")
 	initCfg, err := config.DefaultConfigForProfile("light")
 	if err != nil {
 		t.Fatal(err)
@@ -3556,20 +3559,23 @@ func TestConfigMatrixSweepPrepSimplifyProfilesAndExcludedMode(t *testing.T) {
 	initCfg.Hygiene.MinFreeDiskGB = 0
 	initCfg.Simplify.IgnoreGlobs = []string{"ignored/**"}
 	initCfg.Bar.ExemptReviewFiles = append(initCfg.Bar.ExemptReviewFiles, "exempt/")
-	if _, err := config.WriteConfig(repo, initCfg, false); err != nil {
+	if _, err := config.WriteConfig(baseRepo, initCfg, false); err != nil {
 		t.Fatal(err)
 	}
-	if repSync, err := installer.SyncRepo(context.Background(), repo, installer.SyncOptions{}); err != nil || !repSync.OK() {
+	if repSync, err := installer.SyncRepo(context.Background(), baseRepo, installer.SyncOptions{}); err != nil || !repSync.OK() {
 		t.Fatalf("SyncRepo failed: err=%v rep=%+v", err, repSync)
 	}
-	cmInitGitRepo(t, repo, "main", true)
-	testutil.SetBranchPureFS(t, repo, "feat/simplify-profiles")
-	writeFixtureFile(t, repo, "src/core.go", "package core\nfunc keepRed(x int) bool {\n\tif x > 1 {\n\t\treturn true\n\t}\n\treturn false\n}\n")
-	runGitFixture(t, repo, "add", "-A")
-	runGitFixture(t, repo, "commit", "-m", "update core")
+	cmInitGitRepo(t, baseRepo, "main", true)
+	testutil.SetBranchPureFS(t, baseRepo, "feat/simplify-profiles")
+	writeFixtureFile(t, baseRepo, "src/core.go", "package core\nfunc keepRed(x int) bool {\n\tif x > 1 {\n\t\treturn true\n\t}\n\treturn false\n}\n")
+	runGitFixture(t, baseRepo, "add", "-A")
+	runGitFixture(t, baseRepo, "commit", "-m", "update core")
 
-	for i, profile := range []string{"light", "standard", "strict"} {
-		if i > 0 {
+	for _, profile := range []string{"light", "standard", "strict"} {
+		profile := profile
+		repo := filepath.Join(tmpDir, "repo_"+profile)
+		testutil.CopyRepoDir(t, baseRepo, repo)
+		if profile != "light" {
 			cfg, err := config.DefaultConfigForProfile(profile)
 			if err != nil {
 				t.Fatal(err)
@@ -3585,8 +3591,8 @@ func TestConfigMatrixSweepPrepSimplifyProfilesAndExcludedMode(t *testing.T) {
 			runGitFixture(t, repo, "commit", "-am", "switch profile to "+profile)
 		}
 
-		// Non-parallel outer subtest ensures diff+baseline parallel checks finish before next profile rewrites .maldrek.toml.
 		t.Run("profile_"+profile, func(t *testing.T) {
+			t.Parallel()
 			// Diff-scoped --simplify honors profile (light skips triage & dedup_prescreen=false) + simplify.ignore_globs + bar.exempt_review_files.
 			t.Run("diff", func(t *testing.T) {
 				t.Parallel()
@@ -3867,8 +3873,10 @@ func TestConfigMatrixTeamDirModeContract(t *testing.T) {
 	}
 	omcInstallGlobalAll(t, ctx, kit, home)
 
-	repo := filepath.Join(tmpDir, "team_dir_repo")
-	if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
+	// Seed stage 1 repo once, then clone independent per-stage snapshots via testutil.CopyRepoDir
+	// so all 4 stages run in parallel.
+	repo1 := filepath.Join(tmpDir, "team_dir_repo_stage1")
+	if _, err := installer.InitRepo(ctx, repo1, installer.InitOptions{
 		Profile:               omcStrPtr("standard"),
 		Team:                  true,
 		ScaffoldDocs:          true,
@@ -3879,7 +3887,7 @@ func TestConfigMatrixTeamDirModeContract(t *testing.T) {
 		t.Fatalf("InitRepo(--team) failed: %v", err)
 	}
 
-	cfg, err := config.Load(ctx, repo, config.LoadOptions{HomeDir: home})
+	cfg, err := config.Load(ctx, repo1, config.LoadOptions{HomeDir: home})
 	if err != nil {
 		t.Fatalf("config.Load(team) failed: %v", err)
 	}
@@ -3892,24 +3900,43 @@ func TestConfigMatrixTeamDirModeContract(t *testing.T) {
 		t.Fatalf("unexpected --team config defaults: docs=%+v git=%+v protected=%v", cfg.Docs, cfg.Git, cfg.Bar.ProtectedFiles)
 	}
 
-	writeFixtureFile(t, repo, "README.md", "# Team Service\nInitial overview.\n")
-	writeFixtureFile(t, repo, "docs/decisions/001.md", "# ADR 001\nInitial architectural decision.\n")
-	writeFixtureFile(t, repo, "docs/architecture/overview.md", "# Architecture\nInitial system map.\n")
-	writeFixtureFile(t, repo, "tests/test_team.py", "def test_team_ok():\n    assert True\n")
-	writeFixtureFile(t, repo, "docs/tests/suite.md", "# Team Tests\n\n### tests/test_team.py\n\n- `test_team_ok`: Verifies baseline team behavior.\n")
-	writeFixtureFile(t, repo, "src/app.py", "def value() -> int:\n    return 1\n")
+	writeFixtureFile(t, repo1, "README.md", "# Team Service\nInitial overview.\n")
+	writeFixtureFile(t, repo1, "docs/decisions/001.md", "# ADR 001\nInitial architectural decision.\n")
+	writeFixtureFile(t, repo1, "docs/architecture/overview.md", "# Architecture\nInitial system map.\n")
+	writeFixtureFile(t, repo1, "tests/test_team.py", "def test_team_ok():\n    assert True\n")
+	writeFixtureFile(t, repo1, "docs/tests/suite.md", "# Team Tests\n\n### tests/test_team.py\n\n- `test_team_ok`: Verifies baseline team behavior.\n")
+	writeFixtureFile(t, repo1, "src/app.py", "def value() -> int:\n    return 1\n")
 
-	cmInitGitRepo(t, repo, "main", true)
-	testutil.SetBranchPureFS(t, repo, "feat/team-dir-mode")
-	writeFixtureFile(t, repo, "src/app.py", "def value() -> int:\n    return 2\n")
-	runGitFixture(t, repo, "add", "-A")
-	runGitFixture(t, repo, "commit", "-m", "update app code")
+	cmInitGitRepo(t, repo1, "main", true)
+	testutil.SetBranchPureFS(t, repo1, "feat/team-dir-mode")
+	writeFixtureFile(t, repo1, "src/app.py", "def value() -> int:\n    return 2\n")
+	runGitFixture(t, repo1, "add", "-A")
+	runGitFixture(t, repo1, "commit", "-m", "update app code")
+
+	repo2 := filepath.Join(tmpDir, "team_dir_repo_stage2")
+	testutil.CopyRepoDir(t, repo1, repo2)
+	writeFixtureFile(t, repo2, "docs/decisions/001.md", "# ADR 001\nUpdated decision without propagation.\n")
+	runGitFixture(t, repo2, "add", "-A")
+	runGitFixture(t, repo2, "commit", "-m", "edit decision alone")
+
+	repo3 := filepath.Join(tmpDir, "team_dir_repo_stage3")
+	testutil.CopyRepoDir(t, repo2, repo3)
+	writeFixtureFile(t, repo3, "docs/architecture/overview.md", "# Architecture\nUpdated architecture for ADR 001.\n")
+	runGitFixture(t, repo3, "add", "-A")
+	runGitFixture(t, repo3, "commit", "-m", "propagate decision to docs/architecture")
+
+	repo4 := filepath.Join(tmpDir, "team_dir_repo_stage4")
+	testutil.CopyRepoDir(t, repo3, repo4)
+	writeFixtureFile(t, repo4, "README.md", "# Team Service\nUpdated for ADR 001.\n")
+	runGitFixture(t, repo4, "add", "-A")
+	runGitFixture(t, repo4, "commit", "-m", "propagate decision to README")
 
 	// 1. Untouched docs/decisions/ -> PASS across check-bar, sweep-prep, check-delivery, and doctor.
 	t.Run("stage1_untouched", func(t *testing.T) {
+		t.Parallel()
 		t.Run("check_bar", func(t *testing.T) {
 			t.Parallel()
-			barUntouched, err := checkbar.RunCheckBar(ctx, repo, checkbar.Options{HomeDir: home})
+			barUntouched, err := checkbar.RunCheckBar(ctx, repo1, checkbar.Options{HomeDir: home})
 			if err != nil {
 				t.Fatalf("RunCheckBar(untouched) failed: %v", err)
 			}
@@ -3922,7 +3949,7 @@ func TestConfigMatrixTeamDirModeContract(t *testing.T) {
 
 		t.Run("sweep_prep", func(t *testing.T) {
 			t.Parallel()
-			sweepUntouched, err := sweepprep.PrepareSweep(ctx, repo, sweepprep.SweepOptions{
+			sweepUntouched, err := sweepprep.PrepareSweep(ctx, repo1, sweepprep.SweepOptions{
 				IncludeSkills: sweepprep.Bool(false),
 				HomeDir:       home,
 				DiskUsageFn:   cmAmpleDisk,
@@ -3938,7 +3965,7 @@ func TestConfigMatrixTeamDirModeContract(t *testing.T) {
 
 		t.Run("doctor", func(t *testing.T) {
 			t.Parallel()
-			docUntouched, err := doctor.RunDoctor(ctx, repo, doctor.DoctorOptions{
+			docUntouched, err := doctor.RunDoctor(ctx, repo1, doctor.DoctorOptions{
 				HomeDir:     home,
 				KitRoot:     kit,
 				DiskUsageFn: cmAmpleDisk,
@@ -3958,14 +3985,11 @@ func TestConfigMatrixTeamDirModeContract(t *testing.T) {
 	// 2. Edit docs/decisions/001.md alone -> protected_files FAIL (WARN with --allow-protected)
 	//    and intent_propagation FAIL naming README.md and docs/architecture across check-bar,
 	//    sweep-prep, and check-delivery.
-	writeFixtureFile(t, repo, "docs/decisions/001.md", "# ADR 001\nUpdated decision without propagation.\n")
-	runGitFixture(t, repo, "add", "-A")
-	runGitFixture(t, repo, "commit", "-m", "edit decision alone")
-
 	t.Run("stage2_decision_alone", func(t *testing.T) {
+		t.Parallel()
 		t.Run("check_bar", func(t *testing.T) {
 			t.Parallel()
-			barAlone, err := checkbar.RunCheckBar(ctx, repo, checkbar.Options{HomeDir: home})
+			barAlone, err := checkbar.RunCheckBar(ctx, repo2, checkbar.Options{HomeDir: home})
 			if err != nil {
 				t.Fatalf("RunCheckBar(alone) failed: %v", err)
 			}
@@ -3980,7 +4004,7 @@ func TestConfigMatrixTeamDirModeContract(t *testing.T) {
 
 		t.Run("sweep_prep", func(t *testing.T) {
 			t.Parallel()
-			sweepAlone, err := sweepprep.PrepareSweep(ctx, repo, sweepprep.SweepOptions{
+			sweepAlone, err := sweepprep.PrepareSweep(ctx, repo2, sweepprep.SweepOptions{
 				AllowProtected: true,
 				IncludeSkills:  sweepprep.Bool(false),
 				HomeDir:        home,
@@ -4000,14 +4024,11 @@ func TestConfigMatrixTeamDirModeContract(t *testing.T) {
 
 	// 3. Propagate into docs/architecture/overview.md (without README.md yet) -> intent_propagation WARN (non-blocking)
 	//    across check-bar and sweep-prep.
-	writeFixtureFile(t, repo, "docs/architecture/overview.md", "# Architecture\nUpdated architecture for ADR 001.\n")
-	runGitFixture(t, repo, "add", "-A")
-	runGitFixture(t, repo, "commit", "-m", "propagate decision to docs/architecture")
-
 	t.Run("stage3_arch_propagated", func(t *testing.T) {
+		t.Parallel()
 		t.Run("check_bar", func(t *testing.T) {
 			t.Parallel()
-			barArch, err := checkbar.RunCheckBar(ctx, repo, checkbar.Options{AllowProtected: true, HomeDir: home})
+			barArch, err := checkbar.RunCheckBar(ctx, repo3, checkbar.Options{AllowProtected: true, HomeDir: home})
 			if err != nil {
 				t.Fatalf("RunCheckBar(arch) failed: %v", err)
 			}
@@ -4021,7 +4042,7 @@ func TestConfigMatrixTeamDirModeContract(t *testing.T) {
 
 		t.Run("sweep_prep", func(t *testing.T) {
 			t.Parallel()
-			sweepArch, err := sweepprep.PrepareSweep(ctx, repo, sweepprep.SweepOptions{
+			sweepArch, err := sweepprep.PrepareSweep(ctx, repo3, sweepprep.SweepOptions{
 				AllowProtected: true,
 				IncludeSkills:  sweepprep.Bool(false),
 				HomeDir:        home,
@@ -4038,18 +4059,15 @@ func TestConfigMatrixTeamDirModeContract(t *testing.T) {
 
 	// 4. Also propagate into README.md -> intent_propagation PASS across check-bar, sweep-prep,
 	//    and doctor CLI JSON contracts.
-	writeFixtureFile(t, repo, "README.md", "# Team Service\nUpdated for ADR 001.\n")
-	runGitFixture(t, repo, "add", "-A")
-	runGitFixture(t, repo, "commit", "-m", "propagate decision to README")
-
 	t.Run("stage4_readme_propagated", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct {
 			name string
 			args []string
 		}{
-			{"check-bar", []string{"check-bar", repo, "--allow-protected", "--home", home, "--json"}},
-			{"sweep-prep", []string{"sweep-prep", repo, "--allow-protected", "--no-skills", "--home", home, "--json"}},
-			{"doctor", []string{"doctor", repo, "--home", home, "--kit-root", kit, "--json"}},
+			{"check-bar", []string{"check-bar", repo4, "--allow-protected", "--home", home, "--json"}},
+			{"sweep-prep", []string{"sweep-prep", repo4, "--allow-protected", "--no-skills", "--home", home, "--json"}},
+			{"doctor", []string{"doctor", repo4, "--home", home, "--kit-root", kit, "--json"}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
@@ -4091,12 +4109,12 @@ func TestConfigMatrixBlockedNewGlobs(t *testing.T) {
 	}
 
 	// 1. Project Mode across light, standard, and strict profiles.
-	repo := filepath.Join(tmpDir, "proj_repo")
-	writeFixtureFile(t, repo, "AGENTS.md", "# Rules\n")
-	writeFixtureFile(t, repo, "docs/intent.md", "# Intent\n")
-	writeFixtureFile(t, repo, "src/app.go", "package app\n\nfunc Run() int {\n\treturn 1\n}\n")
+	baseRepo := filepath.Join(tmpDir, "proj_repo")
+	writeFixtureFile(t, baseRepo, "AGENTS.md", "# Rules\n")
+	writeFixtureFile(t, baseRepo, "docs/intent.md", "# Intent\n")
+	writeFixtureFile(t, baseRepo, "src/app.go", "package app\n\nfunc Run() int {\n\treturn 1\n}\n")
 
-	configureProfile := func(profile string, overwrite bool) {
+	configureProfile := func(targetRepo, profile string, overwrite bool) {
 		t.Helper()
 		cfg, err := config.DefaultConfigForProfile(profile)
 		if err != nil {
@@ -4106,44 +4124,59 @@ func TestConfigMatrixBlockedNewGlobs(t *testing.T) {
 		cfg.Bar.RequireTestsDocParity = false
 		cfg.Hygiene.MinFreeDiskGB = 0
 		cfg.Bar.BlockedNewGlobs = []string{"internal/*lex*/**", "**/*_lexer.go", "legacy/*.go", "!legacy/allowed.go"}
-		if _, err := config.WriteConfig(repo, cfg, overwrite); err != nil {
+		if _, err := config.WriteConfig(targetRepo, cfg, overwrite); err != nil {
 			t.Fatalf("WriteConfig(%s): %v", profile, err)
 		}
 	}
 
-	configureProfile("light", false)
-	if repSync, err := installer.SyncRepo(ctx, repo, installer.SyncOptions{}); err != nil || !repSync.OK() {
+	configureProfile(baseRepo, "light", false)
+	if repSync, err := installer.SyncRepo(ctx, baseRepo, installer.SyncOptions{}); err != nil || !repSync.OK() {
 		t.Fatalf("SyncRepo failed: err=%v rep=%+v", err, repSync)
 	}
-	cmInitGitRepo(t, repo, "main", true)
-	testutil.SetBranchPureFS(t, repo, "feat/hard-blocker-matrix")
+	cmInitGitRepo(t, baseRepo, "main", true)
+	testutil.SetBranchPureFS(t, baseRepo, "feat/hard-blocker-matrix")
 
 	// Add a blocked new file (matching internal/*lex*/**),
 	// plus add negated legacy/allowed.go (must NOT trigger blocked_new_globs).
-	writeFixtureFile(t, repo, "internal/mylexer/lex.go", "package mylexer\n\nfunc Lex() {}\n")
-	writeFixtureFile(t, repo, "legacy/allowed.go", "package legacy\n\nfunc Allowed() {}\n")
-	runGitFixture(t, repo, "add", "-A")
-	runGitFixture(t, repo, "commit", "-m", "trigger blocked_new_globs")
+	writeFixtureFile(t, baseRepo, "internal/mylexer/lex.go", "package mylexer\n\nfunc Lex() {}\n")
+	writeFixtureFile(t, baseRepo, "legacy/allowed.go", "package legacy\n\nfunc Allowed() {}\n")
+	runGitFixture(t, baseRepo, "add", "-A")
+	runGitFixture(t, baseRepo, "commit", "-m", "trigger blocked_new_globs")
 
-	for i, profile := range []string{"light", "standard", "strict"} {
-		if i > 0 {
-			configureProfile(profile, true)
-			runGitFixture(t, repo, "commit", "-am", "switch profile to "+profile)
-		}
-		if profile == "standard" {
-			if _, err := findings.CompleteBranch(ctx, repo, findings.CompleteOptions{
-				Branch:  omcStrPtr("feat/hard-blocker-matrix"),
-				Summary: "Completed feat/hard-blocker-matrix for config-matrix test",
-				HomeDir: home,
-			}); err != nil {
-				t.Fatalf("CompleteBranch(%s): %v", profile, err)
-			}
-			runGitFixture(t, repo, "add", "docs/findings.md")
-			runGitFixture(t, repo, "commit", "-m", "stamp findings for "+profile)
-		}
+	// Pre-clone independent repo per profile so all 3 profile subtests run in parallel.
+	lightRepo := filepath.Join(tmpDir, "proj_repo_light")
+	testutil.CopyRepoDir(t, baseRepo, lightRepo)
 
-		// Non-parallel outer subtest ensures parallel read-only checks finish before next profile mutates repo.
+	stdRepo := filepath.Join(tmpDir, "proj_repo_standard")
+	testutil.CopyRepoDir(t, baseRepo, stdRepo)
+	configureProfile(stdRepo, "standard", true)
+	runGitFixture(t, stdRepo, "commit", "-am", "switch profile to standard")
+	if _, err := findings.CompleteBranch(ctx, stdRepo, findings.CompleteOptions{
+		Branch:  omcStrPtr("feat/hard-blocker-matrix"),
+		Summary: "Completed feat/hard-blocker-matrix for config-matrix test",
+		HomeDir: home,
+	}); err != nil {
+		t.Fatalf("CompleteBranch(standard): %v", err)
+	}
+	runGitFixture(t, stdRepo, "add", "docs/findings.md")
+	runGitFixture(t, stdRepo, "commit", "-m", "stamp findings for standard")
+
+	strictRepo := filepath.Join(tmpDir, "proj_repo_strict")
+	testutil.CopyRepoDir(t, stdRepo, strictRepo)
+	configureProfile(strictRepo, "strict", true)
+	runGitFixture(t, strictRepo, "commit", "-am", "switch profile to strict")
+
+	profileRepos := map[string]string{
+		"light":    lightRepo,
+		"standard": stdRepo,
+		"strict":   strictRepo,
+	}
+
+	for _, profile := range []string{"light", "standard", "strict"} {
+		profile := profile
+		repo := profileRepos[profile]
 		t.Run("profile_"+profile, func(t *testing.T) {
+			t.Parallel()
 			t.Run("check_bar_fail_and_warn", func(t *testing.T) {
 				t.Parallel()
 				failRep, err := checkbar.RunCheckBar(ctx, repo, checkbar.Options{HomeDir: home})
@@ -4712,7 +4745,9 @@ func TestConfigMatrixHygieneAllowAgentAllowOnce(t *testing.T) {
 	// 5. CLI sweep-stamp --siblings-checked / --sibling-scope-note across light/standard/strict.
 	t.Run("sweep_stamp_sibling_attestation_matrix", func(t *testing.T) {
 		for _, prof := range []string{"light", "standard", "strict"} {
+			prof := prof
 			t.Run(prof, func(t *testing.T) {
+				t.Parallel()
 				sHome := filepath.Join(tmpDir, "sib_home_"+prof)
 				if err := os.MkdirAll(sHome, 0o755); err != nil {
 					t.Fatal(err)
@@ -6398,7 +6433,9 @@ func TestConfigMatrixRealCasesOnlyFindings(t *testing.T) {
 		{"advisory", true, checks.StatusWarn},
 		{"off", true, checks.StatusPass},
 	} {
+		tc := tc
 		t.Run("project_"+tc.mode, func(t *testing.T) {
+			t.Parallel()
 			home := filepath.Join(tmp, "home_"+tc.mode)
 			repo := filepath.Join(tmp, "repo_"+tc.mode)
 			if err := os.MkdirAll(home, 0o755); err != nil {
@@ -6430,7 +6467,9 @@ func TestConfigMatrixRealCasesOnlyFindings(t *testing.T) {
 
 	// 2. Global Mode (chat and external): provenance check inactive, MissingRealCaseProvenance is [].
 	for _, sm := range []string{"chat", "external"} {
+		sm := sm
 		t.Run("global_"+sm, func(t *testing.T) {
+			t.Parallel()
 			home := filepath.Join(tmp, "ghome_"+sm)
 			repo := filepath.Join(tmp, "grepo_"+sm)
 			if err := os.MkdirAll(home, 0o755); err != nil {

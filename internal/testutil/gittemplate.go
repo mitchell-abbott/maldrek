@@ -870,6 +870,22 @@ func CommitFile(t testing.TB, repoDir, relPath, content, msg string) {
 	RunGit(t, repoDir, "commit", "-m", msg)
 }
 
+// CopyRepoDir recursively copies a seeded repository directory tree from src
+// into dst using pure Go os.OpenRoot containment (zero git subprocess spawns).
+// Rejects symlinks and non-regular files, normalizes file modes to mode|0o644
+// so Windows t.TempDir() cleanup never fails on read-only git object files,
+// and calls t.Fatalf on error.
+func CopyRepoDir(t testing.TB, src, dst string) {
+	t.Helper()
+	entries, err := snapshotTemplateDir(src)
+	if err != nil {
+		t.Fatalf("CopyRepoDir snapshot %s: %v", src, err)
+	}
+	if err := materializeTemplate(dst, entries); err != nil {
+		t.Fatalf("CopyRepoDir materialize %s -> %s: %v", src, dst, err)
+	}
+}
+
 // ComputeGitBlobOIDSHA1 computes the canonical 40-char lowercase hex SHA-1 git
 // blob OID for data in pure Go ("blob <len>\x00<data>").
 func ComputeGitBlobOIDSHA1(data []byte) string {

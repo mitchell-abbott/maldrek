@@ -449,3 +449,54 @@ func TestHeadOIDPureFS(t *testing.T) {
 		}
 	})
 }
+
+func TestCopyRepoDirCopiesAndIsolates(t *testing.T) {
+	t.Parallel()
+
+	src := t.TempDir()
+	CloneGitRepo(t, src, "main")
+	CommitFile(t, src, "nested/hello.txt", "hello from src\n", "seed")
+
+	dst := t.TempDir()
+	CopyRepoDir(t, src, dst)
+
+	if got := HeadOIDPureFS(t, dst); got != HeadOIDPureFS(t, src) {
+		t.Fatalf("copied HEAD = %q, want %q", got, HeadOIDPureFS(t, src))
+	}
+
+	// Mutate copy and verify source is untouched.
+	if err := os.WriteFile(filepath.Join(dst, "nested", "hello.txt"), []byte("mutated\n"), 0o644); err != nil {
+		t.Fatalf("mutate dst: %v", err)
+	}
+	srcData, err := os.ReadFile(filepath.Join(src, "nested", "hello.txt"))
+	if err != nil {
+		t.Fatalf("read src: %v", err)
+	}
+	if string(srcData) != "hello from src\n" {
+		t.Fatalf("src hello.txt = %q, want %q", string(srcData), "hello from src\n")
+	}
+
+	// Verify copied .git/objects files are materialized writable.
+	objectsDir := filepath.Join(dst, ".git", "objects")
+	checkedObj := false
+	err = filepath.WalkDir(objectsDir, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() {
+			return walkErr
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if info.Mode().Perm()&0o200 == 0 {
+			return fmt.Errorf("object file %s is not owner-writable (mode %o)", p, info.Mode().Perm())
+		}
+		checkedObj = true
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("object mode check failed: %v", err)
+	}
+	if !checkedObj {
+		t.Fatalf("expected at least one git object file in copied repo")
+	}
+}

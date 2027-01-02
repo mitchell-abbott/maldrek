@@ -71,6 +71,7 @@ func (a *App) newHooksInstallCommand() *cobra.Command {
 				Hooks:   flattenCSV(hooksFlag),
 				Force:   forceFlag,
 				HomeDir: homeDir,
+				Env:     a.envMap(),
 			})
 			if err != nil {
 				return a.emitError("hooks install", err, common.asJSON)
@@ -124,6 +125,7 @@ func (a *App) newHooksUninstallCommand() *cobra.Command {
 			res, err := hooks.UninstallGitHooks(cmd.Context(), repo, hooks.GitHookOptions{
 				Hooks:   flattenCSV(hooksFlag),
 				HomeDir: homeDir,
+				Env:     a.envMap(),
 			})
 			if err != nil {
 				return a.emitError("hooks uninstall", err, common.asJSON)
@@ -174,6 +176,7 @@ func (a *App) newHooksStatusCommand() *cobra.Command {
 
 			res, err := hooks.StatusGitHooks(cmd.Context(), repo, hooks.GitHookOptions{
 				HomeDir: homeDir,
+				Env:     a.envMap(),
 			})
 			if err != nil {
 				return a.emitError("hooks status", err, common.asJSON)
@@ -229,7 +232,7 @@ func (a *App) newHooksRunCommand() *cobra.Command {
 		Short: "Execute a Maldrek Git hook gate (pre-commit, pre-push, or commit-msg).",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			homeDir, repo, err := resolveHomeAndRepoFromArg(repoFlag, common.home)
+			homeDir, repo, err := a.resolveHomeAndRepoFromArg(repoFlag, common.home)
 			if err != nil {
 				return a.emitError("hooks run", err, common.asJSON)
 			}
@@ -239,6 +242,7 @@ func (a *App) newHooksRunCommand() *cobra.Command {
 			res, err := hooks.RunGitHook(cmd.Context(), repo, hookName, hookArgs, a.stdinReader(), hooks.GitHookOptions{
 				BaseRef: baseFlag,
 				HomeDir: homeDir,
+				Env:     a.envMap(),
 			})
 			if err != nil {
 				return a.emitError("hooks run", err, common.asJSON)
@@ -385,12 +389,15 @@ func extractHookStdinMeta(raw []byte) hookStdinMeta {
 	return probe
 }
 
-func syncCoordinatorLedgerBestEffort(ctx context.Context, repo, homeDir string, hints hooks.CoordinatorSnapshotHints) {
+func (a *App) syncCoordinatorLedgerBestEffort(ctx context.Context, repo, homeDir string, hints hooks.CoordinatorSnapshotHints) {
 	if strings.TrimSpace(repo) == "" {
 		return
 	}
 	if hints.HomeDir == "" {
 		hints.HomeDir = homeDir
+	}
+	if hints.Env == nil {
+		hints.Env = a.envMap()
 	}
 	_, _ = hooks.SyncCoordinatorLedgerSnapshot(ctx, repo, hints)
 }
@@ -464,7 +471,7 @@ func (a *App) newHooksGuardCommand() *cobra.Command {
 				return a.emitError("hooks guard", err, common.asJSON)
 			}
 
-			homeDir, err := resolveHomeFlag(common.home)
+			homeDir, err := a.resolveHomeFlag(common.home)
 			if err != nil {
 				return a.emitError("hooks guard", err, common.asJSON)
 			}
@@ -486,6 +493,7 @@ func (a *App) newHooksGuardCommand() *cobra.Command {
 				Format:          normFormat,
 				AssumeSubagents: assumeSubagents,
 				HomeDir:         homeDir,
+				Env:             a.envMap(),
 				FallbackRepoDir: fallbackRepoDir,
 			})
 			if err != nil {
@@ -558,7 +566,7 @@ func (a *App) newHooksCompactReminderCommand() *cobra.Command {
 				return a.emitError("hooks compact-reminder", err, common.asJSON)
 			}
 
-			selectedHarnesses, err := resolveOptionalHarnessesWithEnv(cmd.Flags(), harnessFlags)
+			selectedHarnesses, err := a.resolveOptionalHarnessesWithEnv(cmd.Flags(), harnessFlags)
 			if err != nil {
 				return a.emitError("hooks compact-reminder", err, common.asJSON)
 			}
@@ -620,6 +628,7 @@ func (a *App) newHooksCompactReminderCommand() *cobra.Command {
 				Event:               cleanEvent,
 				BaseRef:             baseFlag,
 				HomeDir:             homeDir,
+				Env:                 a.envMap(),
 				Harnesses:           selectedHarnesses,
 				Format:              compactFormat,
 				SessionID:           meta.SessionID,
@@ -779,6 +788,7 @@ func (a *App) newHooksPersistTaskCommand() *cobra.Command {
 				RawStdin:            rawStdin,
 				Format:              normFormat,
 				HomeDir:             homeDir,
+				Env:                 a.envMap(),
 			})
 			if err != nil {
 				return a.emitError("hooks persist-task", err, common.asJSON)
@@ -858,12 +868,12 @@ func (a *App) newHooksCheckCompactionCommand() *cobra.Command {
 				return a.emitError("hooks check-compaction", err, common.asJSON)
 			}
 
-			selectedHarnesses, err := resolveOptionalHarnessesWithEnv(cmd.Flags(), harnessFlags)
+			selectedHarnesses, err := a.resolveOptionalHarnessesWithEnv(cmd.Flags(), harnessFlags)
 			if err != nil {
 				return a.emitError("hooks check-compaction", err, common.asJSON)
 			}
 
-			homeDir, err := resolveHomeFlag(common.home)
+			homeDir, err := a.resolveHomeFlag(common.home)
 			if err != nil {
 				if normFormat == hooks.HookFormatAntigravity {
 					_, _ = a.Stdout.Write([]byte("{}\n"))
@@ -897,6 +907,7 @@ func (a *App) newHooksCheckCompactionCommand() *cobra.Command {
 				BaseRef:         baseFlag,
 				Harnesses:       selectedHarnesses,
 				HomeDir:         homeDir,
+				Env:             a.envMap(),
 				FallbackRepoDir: fallbackRepoDir,
 			})
 			if err != nil {
@@ -1051,7 +1062,7 @@ func (a *App) resolveHarnessHookOptions(cmd *cobra.Command, args []string, f har
 	if cmd.Flags().Changed("repo") && len(args) > 0 {
 		return "", hooks.HarnessHookOptions{}, fmt.Errorf("cannot specify both positional repo path and --repo")
 	}
-	homeDir, err := resolveHomeFlag(f.common.home)
+	homeDir, err := a.resolveHomeFlag(f.common.home)
 	if err != nil {
 		return "", hooks.HarnessHookOptions{}, a.emitError(cmdName, err, f.common.asJSON)
 	}
@@ -1064,6 +1075,7 @@ func (a *App) resolveHarnessHookOptions(cmd *cobra.Command, args []string, f har
 		UserLevel:    f.user,
 		SettingsPath: f.settings,
 		HomeDir:      homeDir,
+		Env:          a.envMap(),
 	}
 	return repo, opts, nil
 }
@@ -1184,6 +1196,7 @@ func (a *App) newHooksAllowOnceCommand() *cobra.Command {
 				Reason:  reasonFlag,
 				TTL:     ttlFlag,
 				HomeDir: homeDir,
+				Env:     a.envMap(),
 			})
 			if err != nil {
 				return a.emitError("hooks allow-once", err, common.asJSON)

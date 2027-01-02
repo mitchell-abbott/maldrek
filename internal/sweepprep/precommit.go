@@ -709,7 +709,7 @@ func runPreCommitChecks(
 	results := make([]checks.CheckResult, 0, 12)
 	results = append(results, doctor.CheckDiskSpaceWithOptions(repoRoot, cfg, nil, diskUsageFn))
 
-	syncDocChecks, err := checkbar.RunRepoSyncAndDocChecks(ctx, repoRoot, cfg, config.LoadOptions{})
+	syncDocChecks, err := checkbar.RunRepoSyncAndDocChecks(ctx, repoRoot, cfg, config.LoadOptions{HomeDir: homeDir, Env: env})
 	if err != nil {
 		return nil, err
 	}
@@ -1886,7 +1886,7 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 	includeSkills := opts.IncludeSkills == nil || *opts.IncludeSkills
 	includePrescreens := opts.IncludePrescreens == nil || *opts.IncludePrescreens
 
-	resolvedHome, skillsHome, err := resolveSweepHomeDirs(opts.HomeDir, opts.SkillsHome)
+	resolvedHome, skillsHome, err := resolveSweepHomeDirs(opts.HomeDir, opts.SkillsHome, opts.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -1896,7 +1896,7 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		return nil, err
 	}
 
-	cfg, err := loadSweepConfig(ctx, rootPre, resolvedHome)
+	cfg, err := loadSweepConfig(ctx, rootPre, resolvedHome, opts.Env)
 	if err != nil {
 		return nil, err
 	}
