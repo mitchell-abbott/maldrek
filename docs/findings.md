@@ -6,7 +6,7 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 
 | Branch | Started (CT) | Status | Next Gate |
 | --- | --- | --- | --- |
-| `feat/structural-stack-manifest-hash` | — | Completed (Jan 1, 2027, 8:00 PM CST) | Round 1 frozen 7-pass sweep clean (0 kept findings, 0/0/0/0 security/docs-clarity) on canonical structural stack_manifest_hash. |
+| `perf/windows-ci-parallelism-and-sharding` | Jan 1, 2027, 8:57 PM CST | In Progress | Round 2 Pre-Commit Fix-Verify & Fresh Re-Review |
 
 ## Active Branch Steps & Kept Findings
 
@@ -75,6 +75,13 @@ Tracks active branch progress, review rounds, kept findings, and follow-ups for 
 | `REF-A` | Dropped | — | Dropped | Duplicate merged into R1-F2 (gitutil.HasGitDirEnvOverride export and whole-class caller sweep) (Jan 1, 2027, 7:00 PM CST) |
 | `REF-N2` | Dropped | — | Dropped | Pre-existing untouched line outside branch diff hunks; excluded by diff-scoped simplification policy (Jan 1, 2027, 7:00 PM CST) |
 | `REF-N3` | Dropped | — | Dropped | Superseded by R1-F3 fix replacing CloneSeededGitRepo+amend with CloneGitRepo on mutCfg != nil (Jan 1, 2027, 7:00 PM CST) |
+| `F1` | Keep | Bar #1 | Fixed | Export config.LookupEnvHome and unify 6 env-home resolvers including Windows USERPROFILE precedence fix in internal/cli/install_global.go:146-156. |
+| `F2` | Keep | Bar #1 | Fixed | Propagate Env through all 32 unpropagated callsites in internal/sweepprep/{sweepprep,baseline,simplify,precommit,audit}.go and internal/cli/audit.go:176. |
+| `F3` | Keep | Bar #1 / Bar #3 | Fixed | Fix resolveTailorCacheBaseForStore (CacheDirOverride env + fail-closed ~<user> check before customHome) and tilde-expansion siblings (ExternalStateDir, resolveGitRepoRootPureFS, InstallGlobal explicitKitRoot). |
+| `F4` | Keep | Bar #1 | Fixed | Pass Env: baseEnv into writeSeededUpdateCache (internal/cli/cli_test.go:2375,2447,2546) to prevent deterministic Windows LOCALAPPDATA cache-path mismatch. |
+| `F5` | Keep | Bar #6 | Fixed | Update stale docs/tests.md entries (:182, :235, :239) and maintain 1:1 parity for Round 2 regression tests. |
+| `F6` | Keep | Lossless simplification | Fixed | Delete orphaned runCompactReminderUpdateJSON (internal/cli/cli_test.go:2394-2397) and reuse resolveSweepHomeDirs/loadSweepConfig in internal/sweepprep/baseline.go:1046-1075. |
+| `D1` | Dropped | — | Dropped | Pre-existing Cobra CLI flag-wiring boilerplate and long test function pre-screen warnings. — Dropped: Pre-existing Cobra CLI flag-wiring boilerplate and long test function pre-screen warnings touched only by Env propagation or t.Parallel(); no new complexity regression introduced in branch scope. (Jan 1, 2027, 8:57 PM CST) |
 
 ## Completed Branches
 

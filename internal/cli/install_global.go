@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mitchell-abbott/maldrek/v3/internal/config"
+	"github.com/mitchell-abbott/maldrek/v3/internal/fsutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/gitutil"
 	"github.com/mitchell-abbott/maldrek/v3/internal/hooks"
 	"github.com/mitchell-abbott/maldrek/v3/internal/installer"
@@ -143,16 +144,19 @@ func (a *App) newInstallGlobalCommand() *cobra.Command {
 						if herr != nil {
 							return a.emitError("install-global", herr, asJSON)
 						}
-						if resolvedHome == "" && a.Env != nil {
-							if h := strings.TrimSpace(a.Env["HOME"]); h != "" {
-								resolvedHome = h
-							} else if h := strings.TrimSpace(a.Env["USERPROFILE"]); h != "" {
-								resolvedHome = h
-							}
-						}
 						if resolvedHome == "" {
-							if h, uerr := os.UserHomeDir(); uerr == nil {
-								resolvedHome = h
+							rawHome := config.LookupEnvHome(a.envMap(), "")
+							if rawHome == "" {
+								if h, uerr := os.UserHomeDir(); uerr == nil {
+									rawHome = h
+								}
+							}
+							if rawHome != "" {
+								if norm, nerr := fsutil.ResolveExistingPrefix(rawHome); nerr == nil {
+									resolvedHome = norm
+								} else {
+									resolvedHome = filepath.Clean(rawHome)
+								}
 							}
 						}
 						pluginHooks := filepath.Join(resolvedHome, ".gemini", "config", "plugins", "maldrek", "hooks.json")

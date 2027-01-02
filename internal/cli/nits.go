@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mitchell-abbott/maldrek/v3/internal/config"
 	"github.com/mitchell-abbott/maldrek/v3/internal/nits"
 )
 
@@ -222,7 +223,10 @@ func (a *App) newNitsResolveCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("nits resolve", err, common.asJSON)
 			}
-			repoArg := resolveRepoArg(args[1:])
+			repoArg, err := config.ExpandUserWithEnv(resolveRepoArg(args[1:]), a.envMap(), "")
+			if err != nil {
+				return a.emitError("nits resolve", err, common.asJSON)
+			}
 			opts := nits.ResolveOptions{
 				ID:       args[0],
 				Category: category,

@@ -1621,7 +1621,7 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 	}
 
 	mode := ModeGlobal
-	if IsPathExcluded(repoDir, uProj.ExcludePaths, opts.HomeDir) {
+	if isPathExcludedWithEnv(repoDir, uProj.ExcludePaths, opts.HomeDir, opts.Env, opts.Platform) {
 		mode = ModeExcluded
 	}
 	isGitRepo, inferredBranch := false, "main"
@@ -2058,7 +2058,7 @@ func resolveGlobalConfig(ctx context.Context, repoDir string, opts LoadOptions) 
 // ResolveWithSources resolves effective configuration across Project, Global, and Excluded
 // modes with per-key provenance tracking.
 func ResolveWithSources(ctx context.Context, pathOrRepo string, opts LoadOptions) (*ResolvedConfig, error) {
-	rawIn, err := ExpandUser(pathOrRepo)
+	rawIn, err := ExpandUserWithEnv(pathOrRepo, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, wrapConfigError(err, "unable to resolve path %s: %v", pathOrRepo, err)
 	}

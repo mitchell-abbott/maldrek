@@ -2370,11 +2370,141 @@ func TestAppEnvInjectionHermeticIsolation(t *testing.T) {
 	if !strings.Contains(out, `"mode": "global"`) {
 		t.Fatalf("expected --home sandboxHome to isolate away ambientEnv excluded config, got:\n%s", out)
 	}
+
+	// install-global --no-hooks dedup honors config.LookupEnvHome(App.Env) without --home.
+	kit := omcMakeKit(t, t.TempDir())
+	dedupHome := filepath.Join(t.TempDir(), "dedup-env-sentinel")
+	dedupEnv := isolatedCLIEnv(t, dedupHome)
+	pluginHooksPath := filepath.Join(dedupHome, ".gemini", "config", "plugins", "maldrek", "hooks.json")
+	if err := os.MkdirAll(filepath.Dir(pluginHooksPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pluginHooksPath, []byte(`{"hooks":{"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":"maldrek hooks guard"}]}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ambHooksPath := filepath.Join(ambientHome, ".gemini", "config", "plugins", "maldrek", "hooks.json")
+	if err := os.MkdirAll(filepath.Dir(ambHooksPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ambHooksBefore := `{"hooks":{"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":"maldrek hooks guard"}]}]}}`
+	if err := os.WriteFile(ambHooksPath, []byte(ambHooksBefore), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = runCLIWithEnv(t, nil, dedupEnv, "install-global", "--no-hooks", "--kit-root", kit, "--json")
+	if code != 0 {
+		t.Fatalf("install-global --no-hooks with dedupEnv exit=%d out=%s err=%s", code, out, errOut)
+	}
+	ambHooksAfter, err := os.ReadFile(ambHooksPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(ambHooksAfter) != ambHooksBefore {
+		t.Fatalf("install-global --no-hooks leaked outside dedupEnv into ambientHome hooks.json")
+	}
+
+	// Tilde --kit-root expands against injected App.Env.
+	envKitParent := filepath.Join(t.TempDir(), "tilde-kit-env-sentinel")
+	envKitEnv := isolatedCLIEnv(t, envKitParent)
+	omcMakeKit(t, envKitParent) // creates <envKitParent>/kit
+	code, out, errOut = runCLIWithEnv(t, nil, envKitEnv, "install-global", "--no-hooks", "--kit-root", "~/kit", "--dry-run", "--json")
+	if code != 0 {
+		t.Fatalf("install-global --kit-root ~/kit exit=%d out=%s err=%s", code, out, errOut)
+	}
+
+	// Tilde repo path expands against injected App.Env for legacy-heal pure-FS root lookup.
+	tildeRepoHome := filepath.Join(t.TempDir(), "tilde-legacy-env-sentinel")
+	tildeRepoEnv := isolatedCLIEnv(t, tildeRepoHome)
+	tildeRepo := filepath.Join(tildeRepoHome, "proj")
+	if _, err := installer.InitRepo(context.Background(), tildeRepo, installer.InitOptions{
+		Profile:               omcStrPtr("light"),
+		Harnesses:             []string{"claude"},
+		RequireTestsDocParity: omcBoolPtr(false),
+		MinFreeDiskGB:         omcFloatPtr(0.0),
+	}); err != nil {
+		t.Fatalf("InitRepo(tildeRepo): %v", err)
+	}
+	code, out, errOut = runCLIWithEnv(t, nil, tildeRepoEnv, "config", "~/proj", "--json")
+	if code != 0 {
+		t.Fatalf("config ~/proj exit=%d out=%s err=%s", code, out, errOut)
+	}
+	if !strings.Contains(out, `"mode": "project"`) {
+		t.Fatalf("expected ~/proj to resolve under tildeRepoEnv as project mode, got:\n%s", out)
+	}
 }
 
-func writeSeededUpdateCache(t *testing.T, home string, rec hygiene.UpdateCacheRecord) string {
+func TestSweepPrepFreezeAndVerifyHermeticEnvWithoutHomeFlag(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tmp := makeTempDirResolved(t)
+	envHome := filepath.Join(tmp, "sweep-env-home-sentinel")
+	env := isolatedCLIEnv(t, envHome)
+	repo := filepath.Join(tmp, "repo")
+	if _, err := installer.InitRepo(ctx, repo, installer.InitOptions{
+		Profile:                 omcStrPtr("light"),
+		OrchestrationMode:       omcStrPtr("single-agent"),
+		RequireSpecialistSkills: omcBoolPtr(false),
+		RequireTestsDocParity:   omcBoolPtr(false),
+		MinFreeDiskGB:           omcFloatPtr(0.0),
+	}); err != nil {
+		t.Fatalf("InitRepo: %v", err)
+	}
+	writeFixtureFile(t, repo, "main.go", "package main\nfunc main() {}\n")
+	cmInitGitRepo(t, repo, "main", true)
+	testutil.SetBranchPureFS(t, repo, "feat/hermetic-sweep-env")
+	writeFixtureFile(t, repo, "main.go", "package main\nfunc main() { println(1) }\n")
+	runGitFixture(t, repo, "add", "-A")
+	runGitFixture(t, repo, "commit", "-m", "change main")
+
+	// Run sweep-prep --freeze without --home using injected App.Env.
+	code, out, errOut := runCLIWithEnv(t, nil, env, "sweep-prep", repo, "--freeze", "--out", "~/sweep-bundle.md", "--json")
+	if code != 0 {
+		t.Fatalf("sweep-prep --freeze exit=%d out=%s err=%s", code, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(envHome, "sweep-bundle.md")); err != nil {
+		t.Fatalf("expected ~/sweep-bundle.md written under envHome: %v", err)
+	}
+	stateDir, err := config.ExternalStateDir(repo, config.ResolveOptions{Env: env})
+	if err != nil {
+		t.Fatalf("ExternalStateDir: %v", err)
+	}
+	if !strings.HasPrefix(stateDir, envHome) {
+		t.Fatalf("expected stateDir under envHome %q, got %q", envHome, stateDir)
+	}
+	freeze, err := sweepreceipt.ReadFreezeState(ctx, repo, sweepreceipt.FreezeOptions{Env: env})
+	if err != nil || freeze == nil || !freeze.Active {
+		t.Fatalf("expected active freeze state under injected env, got freeze=%+v err=%v", freeze, err)
+	}
+
+	// Verify receipt exists under injected env without --home.
+	code, vOut, vErr := runCLIWithEnv(t, nil, env, "sweep-verify", repo, "--json")
+	var ver struct {
+		ReceiptPath string `json:"receipt_path"`
+	}
+	if err := json.Unmarshal([]byte(vOut), &ver); err != nil {
+		t.Fatalf("sweep-verify exit=%d invalid JSON (%v): out=%s err=%s", code, err, vOut, vErr)
+	}
+	if ver.ReceiptPath == "" || !strings.HasPrefix(ver.ReceiptPath, envHome) {
+		t.Fatalf("sweep-verify exit=%d receipt_path=%q, want non-empty under envHome %q (out=%s err=%s)", code, ver.ReceiptPath, envHome, vOut, vErr)
+	}
+	if strings.Contains(vOut, "no sweep receipt") {
+		t.Fatalf("expected sweep-verify to find receipt under injected env, got:\n%s", vOut)
+	}
+
+	// Unfreeze under injected env without --home.
+	code, uOut, uErr := runCLIWithEnv(t, nil, env, "sweep-prep", repo, "--unfreeze", "--json")
+	if code != 0 {
+		t.Fatalf("sweep-prep --unfreeze exit=%d out=%s err=%s", code, uOut, uErr)
+	}
+	freezeAfter, err := sweepreceipt.ReadFreezeState(ctx, repo, sweepreceipt.FreezeOptions{Env: env})
+	if err != nil || (freezeAfter != nil && freezeAfter.Active) {
+		t.Fatalf("expected freeze cleared under injected env, got freeze=%+v err=%v", freezeAfter, err)
+	}
+}
+
+func writeSeededUpdateCache(t *testing.T, home string, env map[string]string, rec hygiene.UpdateCacheRecord) string {
 	t.Helper()
-	cachePath, err := hygiene.UpdateCheckCachePath(config.ResolveOptions{HomeDir: home})
+	cachePath, err := hygiene.UpdateCheckCachePath(config.ResolveOptions{HomeDir: home, Env: env})
 	if err != nil {
 		t.Fatalf("UpdateCheckCachePath: %v", err)
 	}
@@ -2389,11 +2519,6 @@ func writeSeededUpdateCache(t *testing.T, home string, rec hygiene.UpdateCacheRe
 		t.Fatalf("write cache file: %v", err)
 	}
 	return cachePath
-}
-
-func runCompactReminderUpdateJSON(t *testing.T, repo, home, event string) (*hooks.CompactUpdateNotice, string) {
-	t.Helper()
-	return runCompactReminderUpdateJSONWithEnv(t, repo, home, nil, event)
 }
 
 func runCompactReminderUpdateJSONWithEnv(t *testing.T, repo, home string, env map[string]string, event string) (*hooks.CompactUpdateNotice, string) {
@@ -2444,7 +2569,7 @@ func TestCLIDoctorAndCompactReminderUpdateChecks(t *testing.T) {
 	var cachePath string
 
 	t.Run("doctor omits update_available when up-to-date or skipped", func(t *testing.T) {
-		cachePath = writeSeededUpdateCache(t, home, hygiene.UpdateCacheRecord{
+		cachePath = writeSeededUpdateCache(t, home, baseEnv, hygiene.UpdateCacheRecord{
 			CheckedAt:     time.Now().UTC().Format(time.RFC3339),
 			LatestVersion: version.Version,
 			ReleaseURL:    "https://github.com/mitchell-abbott/maldrek/releases/tag/v" + version.Version,
@@ -2543,7 +2668,7 @@ func TestCLIDoctorAndCompactReminderUpdateChecks(t *testing.T) {
 	})
 
 	t.Run("compact-reminder emits update_notice on SessionStart only and honors opt-outs", func(t *testing.T) {
-		writeSeededUpdateCache(t, home, hygiene.UpdateCacheRecord{
+		writeSeededUpdateCache(t, home, baseEnv, hygiene.UpdateCacheRecord{
 			CheckedAt:     time.Now().UTC().Format(time.RFC3339),
 			LatestVersion: "99.2.0",
 			ReleaseURL:    "https://github.com/mitchell-abbott/maldrek/releases/tag/v99.2.0",

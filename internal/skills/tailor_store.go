@@ -411,23 +411,6 @@ func isContainedInResolvedHome(candidate, resolvedHome string) bool {
 	return isContainedInResolvedHomeWithEnv(candidate, resolvedHome, nil, "")
 }
 
-func lookupTailorEnvHome(env map[string]string, plat string) string {
-	if fsutil.IsWindowsPlatform(plat) {
-		if up := strings.TrimSpace(env["USERPROFILE"]); up != "" {
-			return up
-		}
-	}
-	if h := strings.TrimSpace(env["HOME"]); h != "" {
-		return h
-	}
-	if fsutil.IsWindowsPlatform(plat) {
-		if d, p := strings.TrimSpace(env["HOMEDRIVE"]), strings.TrimSpace(env["HOMEPATH"]); d != "" && p != "" {
-			return d + p
-		}
-	}
-	return ""
-}
-
 func osNativeCacheSubdir(homeDir, plat string) string {
 	if fsutil.IsWindowsPlatform(plat) {
 		return filepath.Join(homeDir, "AppData", "Local")
@@ -493,17 +476,29 @@ func isTailorEnvPathAbsForOS(raw, plat string) bool {
 //   - Default host resolution matches os.UserCacheDir() (~/Library/Caches on macOS,
 //     %LOCALAPPDATA% on Windows, ~/.cache on Linux) while honoring XDG_CACHE_HOME on non-Windows.
 func resolveTailorCacheBaseForStore(opts TailorStoreOptions) (string, error) {
-	if rawOverride := strings.TrimSpace(opts.CacheDirOverride); rawOverride != "" {
-		return validateCacheBaseDir(rawOverride, "cache directory override")
-	}
 	plat := strings.ToLower(strings.TrimSpace(opts.Platform))
 	if plat == "" {
 		plat = runtime.GOOS
 	}
+	if rawOverride := strings.TrimSpace(opts.CacheDirOverride); rawOverride != "" {
+		return validateCacheBaseDirWithEnv(rawOverride, "cache directory override", opts.Env, plat)
+	}
 
 	if opts.Env != nil {
-		envHome := lookupTailorEnvHome(opts.Env, plat)
+		envHome := config.LookupEnvHome(opts.Env, plat)
 		rawOptHome := strings.TrimSpace(opts.HomeDir)
+		if strings.ContainsRune(rawOptHome, 0) {
+			return "", newSkillsError("invalid home directory: contains NUL byte")
+		}
+		if strings.HasPrefix(rawOptHome, "~") {
+			if rawOptHome == "~" || strings.HasPrefix(rawOptHome, "~/") || strings.HasPrefix(rawOptHome, `~\`) {
+				if envHome == "" {
+					return "", newSkillsError("unable to expand '~' in home directory %q from explicit environment (HOME/USERPROFILE not set)", prescreens.RedactSecretsInText(rawOptHome))
+				}
+			} else {
+				return "", newSkillsError("unsupported tilde user expansion in home directory %q under explicit environment", prescreens.RedactSecretsInText(rawOptHome))
+			}
+		}
 		if rawOptHome != "" && envHome != "" {
 			if expOpt, expErr := config.ExpandUserWithEnv(rawOptHome, opts.Env, plat); expErr == nil {
 				resolvedOptHome := filepath.Clean(expOpt)
@@ -716,7 +711,7 @@ func splitCleanRelSegments(cleanedRelDir string) []string {
 	return segs
 }
 
-func resolveRepoSpecialistsComponents(repoRoot string, cfg *config.Config) (resolvedRepo, cleanedRepoDir, contained string, err error) {
+func resolveRepoSpecialistsComponentsWithEnv(repoRoot string, cfg *config.Config, env map[string]string, platform string) (resolvedRepo, cleanedRepoDir, contained string, err error) {
 	if cfg != nil && cfg.Mode == config.ModeExcluded {
 		return "", "", "", newSkillsError("directory is excluded by user config (projectless.exclude_paths)")
 	}
@@ -728,7 +723,7 @@ func resolveRepoSpecialistsComponents(repoRoot string, cfg *config.Config) (reso
 		return "", "", "", err
 	}
 
-	expandedRepo, err := config.ExpandUser(strings.TrimSpace(repoRoot))
+	expandedRepo, err := config.ExpandUserWithEnv(strings.TrimSpace(repoRoot), env, platform)
 	if err != nil {
 		return "", "", "", wrapSkillsError(err, "unable to expand repository root %q: %v", prescreens.RedactSecretsInText(repoRoot), err)
 	}
@@ -752,7 +747,7 @@ func resolveRepoSpecialistsComponents(repoRoot string, cfg *config.Config) (reso
 // Fails closed outside Project Mode (Global Mode always uses external cache only;
 // Excluded Mode fails closed) and rejects path escapes or symlink/junction segments inside repoRoot.
 func ResolveRepoSpecialistsDir(repoRoot string, cfg *config.Config) (string, error) {
-	_, _, contained, err := resolveRepoSpecialistsComponents(repoRoot, cfg)
+	_, _, contained, err := resolveRepoSpecialistsComponentsWithEnv(repoRoot, cfg, nil, "")
 	if err != nil {
 		return "", err
 	}
@@ -760,7 +755,11 @@ func ResolveRepoSpecialistsDir(repoRoot string, cfg *config.Config) (string, err
 }
 
 func openVerifiedRepoStoreRoot(repoRoot string, cfg *config.Config) (*os.Root, string, error) {
-	resolvedRepo, cleanedRepoDir, _, err := resolveRepoSpecialistsComponents(repoRoot, cfg)
+	return openVerifiedRepoStoreRootWithEnv(repoRoot, cfg, nil, "")
+}
+
+func openVerifiedRepoStoreRootWithEnv(repoRoot string, cfg *config.Config, env map[string]string, platform string) (*os.Root, string, error) {
+	resolvedRepo, cleanedRepoDir, _, err := resolveRepoSpecialistsComponentsWithEnv(repoRoot, cfg, env, platform)
 	if err != nil {
 		return nil, "", err
 	}
@@ -772,7 +771,7 @@ func openVerifiedCacheStoreRoot(opts TailorStoreOptions) (*os.Root, string, erro
 	if err != nil {
 		return nil, "", err
 	}
-	cacheID, err := RepoCacheID(opts.RepoRoot)
+	cacheID, err := repoCacheIDWithEnv(opts.RepoRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, "", err
 	}
@@ -785,7 +784,7 @@ func openVerifiedActiveStoreRoot(opts TailorStoreOptions) (*os.Root, string, Tai
 		return nil, "", "", err
 	}
 	if kind == TailoredStorageRepo {
-		rootHandle, dir, oerr := openVerifiedRepoStoreRoot(opts.RepoRoot, opts.Config)
+		rootHandle, dir, oerr := openVerifiedRepoStoreRootWithEnv(opts.RepoRoot, opts.Config, opts.Env, opts.Platform)
 		return rootHandle, dir, TailoredStorageRepo, oerr
 	}
 	rootHandle, dir, oerr := openVerifiedCacheStoreRoot(opts)
@@ -865,7 +864,7 @@ func ResolveTailoredStoreDir(opts TailorStoreOptions) (string, TailoredStorageKi
 		return "", "", err
 	}
 	if kind == TailoredStorageRepo {
-		dir, err := ResolveRepoSpecialistsDir(opts.RepoRoot, opts.Config)
+		_, _, dir, err := resolveRepoSpecialistsComponentsWithEnv(opts.RepoRoot, opts.Config, opts.Env, opts.Platform)
 		if err != nil {
 			return "", "", err
 		}
@@ -875,7 +874,7 @@ func ResolveTailoredStoreDir(opts TailorStoreOptions) (string, TailoredStorageKi
 	if err != nil {
 		return "", "", err
 	}
-	cacheID, err := RepoCacheID(opts.RepoRoot)
+	cacheID, err := repoCacheIDWithEnv(opts.RepoRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return "", "", err
 	}
@@ -1568,17 +1567,9 @@ func WriteTailoredSkill(opts TailorStoreOptions, domain, content string) (string
 	}
 
 	if kind == TailoredStorageRepo {
-		repoDirPath, err := ResolveRepoSpecialistsDir(opts.RepoRoot, opts.Config)
+		resolvedRepo, _, repoDirPath, err := resolveRepoSpecialistsComponentsWithEnv(opts.RepoRoot, opts.Config, opts.Env, opts.Platform)
 		if err != nil {
 			return "", err
-		}
-		expandedRepo, err := config.ExpandUser(strings.TrimSpace(opts.RepoRoot))
-		if err != nil {
-			return "", wrapSkillsError(err, "unable to expand repository root %q: %v", prescreens.RedactSecretsInText(opts.RepoRoot), err)
-		}
-		resolvedRepo, err := fsutil.ResolveExistingPrefix(expandedRepo)
-		if err != nil {
-			return "", wrapSkillsError(err, "unable to resolve repository root %q: %v", prescreens.RedactSecretsInText(opts.RepoRoot), err)
 		}
 		relRepoDir, err := filepath.Rel(resolvedRepo, repoDirPath)
 		if err != nil {
@@ -1640,12 +1631,12 @@ func ClearTailoredCache(opts TailorStoreOptions) (*TailorCacheCleanResult, error
 	return cleanTailoredCache(opts, nil, true)
 }
 
-func verifyExistingRepoDir(repoRoot string) error {
+func verifyExistingRepoDir(repoRoot string, env map[string]string, platform string) error {
 	trimmed := strings.TrimSpace(repoRoot)
 	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
 		return newSkillsError("repository root must be a non-empty valid path")
 	}
-	expanded, err := config.ExpandUser(trimmed)
+	expanded, err := config.ExpandUserWithEnv(trimmed, env, platform)
 	if err != nil {
 		return wrapSkillsError(err, "unable to expand repository root %q: %v", prescreens.RedactSecretsInText(repoRoot), err)
 	}
@@ -1670,7 +1661,7 @@ func cleanTailoredCache(opts TailorStoreOptions, live *TailorFingerprint, clearA
 	if opts.Config != nil && opts.Config.Mode == config.ModeExcluded {
 		return nil, newSkillsError("directory is excluded by user config (projectless.exclude_paths)")
 	}
-	if err := verifyExistingRepoDir(opts.RepoRoot); err != nil {
+	if err := verifyExistingRepoDir(opts.RepoRoot, opts.Env, opts.Platform); err != nil {
 		return nil, err
 	}
 	cacheOpts := opts
@@ -1833,7 +1824,7 @@ func PromoteTailoredSkill(opts PromoteTailoredOptions) (*PromoteTailoredResult, 
 		return nil, newSkillsError("directory is excluded by user config (projectless.exclude_paths)")
 	}
 	if strings.TrimSpace(opts.Store.RepoRoot) != "" {
-		if err := verifyExistingRepoDir(opts.Store.RepoRoot); err != nil {
+		if err := verifyExistingRepoDir(opts.Store.RepoRoot, opts.Store.Env, opts.Store.Platform); err != nil {
 			return nil, err
 		}
 		if opts.Store.Config == nil {
@@ -1895,7 +1886,7 @@ func PromoteTailoredSkill(opts PromoteTailoredOptions) (*PromoteTailoredResult, 
 			return nil, formatPromotionValidationError(srcPath, valRes)
 		}
 		slug = valRes.Meta.Domain
-		promotedFrom = deriveFilePromotedFrom(srcPath, opts.Store.RepoRoot, slug)
+		promotedFrom = deriveFilePromotedFrom(srcPath, opts.Store.RepoRoot, slug, opts.Store.Env, opts.Store.Platform)
 	} else {
 		var err error
 		slug, err = ValidateDomainSlug(opts.Domain)
@@ -1953,17 +1944,9 @@ func PromoteTailoredSkill(opts PromoteTailoredOptions) (*PromoteTailoredResult, 
 	}
 
 	if target == "repo" {
-		repoDirPath, err := ResolveRepoSpecialistsDir(opts.Store.RepoRoot, opts.Store.Config)
+		resolvedRepo, _, repoDirPath, err := resolveRepoSpecialistsComponentsWithEnv(opts.Store.RepoRoot, opts.Store.Config, opts.Store.Env, opts.Store.Platform)
 		if err != nil {
 			return nil, err
-		}
-		expandedRepo, err := config.ExpandUser(strings.TrimSpace(opts.Store.RepoRoot))
-		if err != nil {
-			return nil, wrapSkillsError(err, "unable to expand repository root %q: %v", prescreens.RedactSecretsInText(opts.Store.RepoRoot), err)
-		}
-		resolvedRepo, err := fsutil.ResolveExistingPrefix(expandedRepo)
-		if err != nil {
-			return nil, wrapSkillsError(err, "unable to resolve repository root %q: %v", prescreens.RedactSecretsInText(opts.Store.RepoRoot), err)
 		}
 		relRepoDir, err := filepath.Rel(resolvedRepo, repoDirPath)
 		if err != nil {
@@ -2366,10 +2349,10 @@ func formatPromotionValidationError(srcPath string, res *TailoredValidationResul
 	return newSkillsError("refusing to promote invalid tailored skill %s: %s%s", srcPath, strings.Join(parts, "; "), suffix)
 }
 
-func deriveFilePromotedFrom(resolvedSrcPath, repoRoot, slug string) string {
+func deriveFilePromotedFrom(resolvedSrcPath, repoRoot, slug string, env map[string]string, platform string) string {
 	trimmedRepo := strings.TrimSpace(repoRoot)
 	if trimmedRepo != "" {
-		if expandedRepo, err := config.ExpandUser(trimmedRepo); err == nil {
+		if expandedRepo, err := config.ExpandUserWithEnv(trimmedRepo, env, platform); err == nil {
 			if resolvedRepo, rerr := fsutil.ResolveExistingPrefix(expandedRepo); rerr == nil {
 				if fsutil.IsWithinRoot(resolvedRepo, resolvedSrcPath) {
 					if rel, relErr := filepath.Rel(resolvedRepo, resolvedSrcPath); relErr == nil &&

@@ -793,6 +793,7 @@ func loadPriorFindingsForPreCommit(
 	root string,
 	cfg *config.Config,
 	resolvedHome string,
+	env map[string]string,
 	branch string,
 	ackNonConvergence bool,
 ) (*PreCommitPriorFindings, string, checks.CheckResult, *checks.CheckResult) {
@@ -816,6 +817,7 @@ func loadPriorFindingsForPreCommit(
 	listOpts := findings.ListOptions{
 		StatusFilter: "all",
 		HomeDir:      resolvedHome,
+		Env:          env,
 	}
 	if branch != "" && branch != "HEAD" {
 		b := branch
@@ -1191,7 +1193,7 @@ func runPreCommitChecksPhase(
 	}
 
 	priorFindings, priorFindingsErrNote, priorCheck, nonConvCheck := loadPriorFindingsForPreCommit(
-		ctx, root, cfg, resolvedHome, gitState.branch, opts.AckNonConvergence,
+		ctx, root, cfg, resolvedHome, opts.Env, gitState.branch, opts.AckNonConvergence,
 	)
 	if !opts.SkipChecks || priorCheck.Status == checks.StatusFail {
 		checkList = append(checkList, priorCheck)
@@ -1806,6 +1808,7 @@ func routePreCommitSpecialists(
 		Harnesses:      filterHarnesses,
 		HomeDir:        skillsHome,
 		IncludeManaged: false,
+		Env:            opts.Env,
 	})
 	if serr != nil {
 		return nil, nil, serr
@@ -1859,6 +1862,7 @@ func routePreCommitSpecialists(
 		CacheDirOverride: opts.CacheDirOverride,
 		Now:              opts.Now,
 		HomeDir:          skillsHome,
+		Env:              opts.Env,
 	})
 	if merr != nil {
 		return nil, nil, merr
@@ -1901,7 +1905,7 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 		return nil, err
 	}
 
-	filterHarnesses, err := skills.ResolveHarnessFilter(opts.Harnesses, len(opts.Harnesses) > 0, nil)
+	filterHarnesses, err := skills.ResolveHarnessFilter(opts.Harnesses, len(opts.Harnesses) > 0, opts.Env)
 	if err != nil {
 		return nil, &SweepPrepError{Msg: err.Error(), Err: err}
 	}
@@ -2098,7 +2102,7 @@ func preparePreCommitSweep(ctx context.Context, repoRoot string, opts SweepOptio
 
 	var bundlePath *string
 	if opts.OutPath != nil {
-		written, werr := writeBundleSafely(*opts.OutPath, root, bundleMarkdown)
+		written, werr := writeBundleSafely(*opts.OutPath, root, bundleMarkdown, opts.Env)
 		if werr != nil {
 			return nil, werr
 		}

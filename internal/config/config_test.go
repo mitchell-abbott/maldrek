@@ -5163,4 +5163,140 @@ func TestResolveOptionsEnvHermeticHomeAndTildeExpansion(t *testing.T) {
 			t.Errorf("UserConfigPath = %q, want %q", ucPath, want)
 		}
 	})
+
+	t.Run("external_state_dir_expands_tilde_with_env", func(t *testing.T) {
+		t.Parallel()
+
+		envRepo := filepath.Join(sandboxHome, "tilde-repo")
+		ambRepo := filepath.Join(ambientHome, "tilde-repo")
+		if err := os.MkdirAll(envRepo, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(ambRepo, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		gotEnv, err := config.ExternalStateDir("~/tilde-repo", config.ResolveOptions{
+			Env:      map[string]string{"HOME": sandboxHome},
+			Platform: "linux",
+		})
+		if err != nil {
+			t.Fatalf("ExternalStateDir(~/tilde-repo, sandbox env): %v", err)
+		}
+		gotDirect, err := config.ExternalStateDir(envRepo, config.ResolveOptions{
+			Env:      map[string]string{"HOME": sandboxHome},
+			Platform: "linux",
+		})
+		if err != nil {
+			t.Fatalf("ExternalStateDir(envRepo, sandbox env): %v", err)
+		}
+		if gotEnv != gotDirect {
+			t.Errorf("ExternalStateDir(~/tilde-repo) = %q, want %q (matching expanded env home)", gotEnv, gotDirect)
+		}
+		resolvedSandbox, err := fsutil.ResolveExistingPrefix(sandboxHome)
+		if err != nil {
+			t.Fatalf("ResolveExistingPrefix: %v", err)
+		}
+		if !strings.HasPrefix(gotEnv, resolvedSandbox) {
+			t.Errorf("expected state dir under sandboxHome %q, got %q", resolvedSandbox, gotEnv)
+		}
+	})
+
+	t.Run("exclude_paths_tilde_expands_with_env_when_home_empty", func(t *testing.T) {
+		t.Parallel()
+
+		exclDir := filepath.Join(sandboxHome, "excluded")
+		if err := os.MkdirAll(exclDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		userCfgDir := filepath.Join(sandboxHome, ".config", "maldrek")
+		if err := os.MkdirAll(userCfgDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		userCfgPath := filepath.Join(userCfgDir, config.UserConfigFilename)
+		if err := os.WriteFile(userCfgPath, []byte("[maldrek.projectless]\nexclude_paths = [\"~/excluded\"]\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := config.ResolveWithSources(context.Background(), exclDir, config.LoadOptions{
+			Env:      map[string]string{"HOME": sandboxHome, "USERPROFILE": sandboxHome},
+			Platform: "linux",
+		})
+		if err != nil {
+			t.Fatalf("ResolveWithSources(excluded, empty HomeDir, Env): %v", err)
+		}
+		if res.Config.Mode != config.ModeExcluded {
+			t.Errorf("expected ModeExcluded for ~/excluded under explicit Env, got %q", res.Config.Mode)
+		}
+	})
+}
+
+func TestLookupEnvHome(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		env      map[string]string
+		platform string
+		want     string
+	}{
+		{
+			name:     "nil_env",
+			env:      nil,
+			platform: "linux",
+			want:     "",
+		},
+		{
+			name:     "empty_env",
+			env:      map[string]string{},
+			platform: "windows",
+			want:     "",
+		},
+		{
+			name:     "posix_home_trimmed",
+			env:      map[string]string{"HOME": "  /home/alice  ", "USERPROFILE": `C:\Users\alice`},
+			platform: "linux",
+			want:     "/home/alice",
+		},
+		{
+			name:     "windows_prefers_userprofile_over_home_and_drive",
+			env:      map[string]string{"USERPROFILE": `  C:\Users\win  `, "HOME": "/unix", "HOMEDRIVE": "D:", "HOMEPATH": `\Alt`},
+			platform: "windows",
+			want:     `C:\Users\win`,
+		},
+		{
+			name:     "windows_falls_back_to_home",
+			env:      map[string]string{"USERPROFILE": "   ", "HOME": "  /unix  ", "HOMEDRIVE": "D:", "HOMEPATH": `\Alt`},
+			platform: "windows",
+			want:     "/unix",
+		},
+		{
+			name:     "windows_falls_back_to_homedrive_homepath",
+			env:      map[string]string{"HOMEDRIVE": " D: ", "HOMEPATH": ` \home\u `},
+			platform: "windows",
+			want:     `D:\home\u`,
+		},
+		{
+			name:     "windows_ignores_incomplete_homedrive",
+			env:      map[string]string{"HOMEDRIVE": "D:", "HOMEPATH": "   "},
+			platform: "windows",
+			want:     "",
+		},
+	}
+	for _, tc := range cases {
+		if got := config.LookupEnvHome(tc.env, tc.platform); got != tc.want {
+			t.Errorf("%s: LookupEnvHome = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	// Empty platform defaults to runtime.GOOS.
+	if runtime.GOOS == "windows" {
+		if got := config.LookupEnvHome(map[string]string{"USERPROFILE": `C:\Def`}, ""); got != `C:\Def` {
+			t.Errorf("default platform windows: got %q, want %q", got, `C:\Def`)
+		}
+	} else {
+		if got := config.LookupEnvHome(map[string]string{"HOME": "/def/home"}, ""); got != "/def/home" {
+			t.Errorf("default platform posix: got %q, want %q", got, "/def/home")
+		}
+	}
 }

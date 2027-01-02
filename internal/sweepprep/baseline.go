@@ -995,6 +995,7 @@ func runBaselineSimplifyPhase(
 			liveCtx,
 			baseForBrief,
 			skillsHome,
+			opts.Env,
 			opts.CacheDirOverride,
 			opts.Now,
 			routingCache,
@@ -1043,16 +1044,9 @@ func PrepareBaselineSweep(ctx context.Context, repoRoot string, opts BaselineOpt
 
 	includeSkills := opts.IncludeSkills == nil || *opts.IncludeSkills
 
-	resolvedHome, err := config.ResolveOptionalHomeDirWithEnv(opts.HomeDir, opts.Env, "")
+	resolvedHome, skillsHome, err := resolveSweepHomeDirs(opts.HomeDir, opts.SkillsHome, opts.Env)
 	if err != nil {
-		return nil, &SweepPrepError{Msg: err.Error(), Err: err}
-	}
-	skillsHome := resolvedHome
-	if opts.SkillsHome != "" {
-		skillsHome, err = config.ResolveOptionalHomeDirWithEnv(opts.SkillsHome, opts.Env, "")
-		if err != nil {
-			return nil, &SweepPrepError{Msg: err.Error(), Err: err}
-		}
+		return nil, err
 	}
 
 	rootPre, err := resolveSweepRepoRoot(repoRoot)
@@ -1060,21 +1054,12 @@ func PrepareBaselineSweep(ctx context.Context, repoRoot string, opts BaselineOpt
 		return nil, err
 	}
 
-	resolvedCfg, err := config.ResolveWithSources(ctx, rootPre, config.LoadOptions{
-		HomeDir: resolvedHome,
-		Env:     opts.Env,
-	})
+	cfg, err := loadSweepConfig(ctx, rootPre, resolvedHome, opts.Env)
 	if err != nil {
 		return nil, err
 	}
-	cfg := resolvedCfg.Config
-	if cfg.Mode == config.ModeExcluded {
-		return nil, &SweepPrepError{
-			Msg: "directory is excluded by user config (projectless.exclude_paths)",
-		}
-	}
 
-	filterHarnesses, err := skills.ResolveHarnessFilter(opts.Harnesses, len(opts.Harnesses) > 0, nil)
+	filterHarnesses, err := skills.ResolveHarnessFilter(opts.Harnesses, len(opts.Harnesses) > 0, opts.Env)
 	if err != nil {
 		return nil, &SweepPrepError{Msg: err.Error(), Err: err}
 	}
@@ -1175,7 +1160,7 @@ func PrepareBaselineSweep(ctx context.Context, repoRoot string, opts BaselineOpt
 
 	var bundlePath *string
 	if opts.OutPath != nil {
-		written, werr := writeBundleSafely(*opts.OutPath, root, bundleMarkdown)
+		written, werr := writeBundleSafely(*opts.OutPath, root, bundleMarkdown, opts.Env)
 		if werr != nil {
 			return nil, werr
 		}

@@ -149,7 +149,7 @@ func resolveLegacyHomeDir(opts LegacyHealOptions) string {
 		return opts.HomeDir
 	}
 	if opts.Env != nil {
-		if h := lookupEnvHomeForPlatform(opts.Env, opts.Platform); h != "" {
+		if h := config.LookupEnvHome(opts.Env, opts.Platform); h != "" {
 			return h
 		}
 	}

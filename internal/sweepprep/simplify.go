@@ -119,6 +119,7 @@ func routeSimplifySpecialists(
 	liveCtx *skills.RepoContextPacket,
 	baseRef *string,
 	skillsHome string,
+	env map[string]string,
 	cacheDirOverride string,
 	now *time.Time,
 	cache *skills.RoutingCache,
@@ -146,6 +147,7 @@ func routeSimplifySpecialists(
 		CacheDirOverride:   cacheDirOverride,
 		Now:                now,
 		HomeDir:            skillsHome,
+		Env:                env,
 		Cache:              cache,
 	})
 	if err != nil {
@@ -186,7 +188,7 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 		return nil, err
 	}
 
-	filterHarnesses, err := skills.ResolveHarnessFilter(opts.Harnesses, len(opts.Harnesses) > 0, nil)
+	filterHarnesses, err := skills.ResolveHarnessFilter(opts.Harnesses, len(opts.Harnesses) > 0, opts.Env)
 	if err != nil {
 		return nil, &SweepPrepError{Msg: err.Error(), Err: err}
 	}
@@ -272,7 +274,7 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 	if opts.SkipChecks {
 		checkList = []checks.CheckResult{}
 	} else {
-		checkList, err = runPreSweepChecks(
+		checkList, _, err = runPreSweepChecksWithEnv(
 			ctx,
 			root,
 			cfg,
@@ -281,11 +283,15 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 			dirty,
 			dirtyFiles,
 			opts.AllowProtected,
+			false,
 			opts.AckNonConvergence,
 			resolvedHome,
+			opts.Env,
+			"",
 			opts.DiskUsageFn,
 			true, // Scoped read-only analysis is valid on any branch (like baseline)
 			validatedBaseRef,
+			nil,
 		)
 		if err != nil {
 			return nil, err
@@ -329,6 +335,7 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 			Harnesses:      filterHarnesses,
 			HomeDir:        skillsHome,
 			IncludeManaged: false,
+			Env:            opts.Env,
 		})
 		if serr != nil {
 			return nil, serr
@@ -349,6 +356,7 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 			liveCtx,
 			baseForBrief,
 			skillsHome,
+			opts.Env,
 			opts.CacheDirOverride,
 			opts.Now,
 			nil,
@@ -381,7 +389,7 @@ func prepareSimplifyScopeSweep(ctx context.Context, repoRoot string, opts SweepO
 
 	var bundlePath *string
 	if opts.OutPath != nil {
-		written, werr := writeBundleSafely(*opts.OutPath, root, bundleMarkdown)
+		written, werr := writeBundleSafely(*opts.OutPath, root, bundleMarkdown, opts.Env)
 		if werr != nil {
 			return nil, werr
 		}

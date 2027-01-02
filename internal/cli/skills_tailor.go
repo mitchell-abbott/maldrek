@@ -78,7 +78,11 @@ func (a *App) newSkillsBlueprintsCommand() *cobra.Command {
 			if err != nil {
 				return a.emitError("skills blueprints", err, common.asJSON)
 			}
-			repo, err := config.FindRepoRoot(repoFlag)
+			expandedRepo, err := config.ExpandUserWithEnv(repoFlag, a.envMap(), "")
+			if err != nil {
+				return a.emitError("skills blueprints", err, common.asJSON)
+			}
+			repo, err := config.FindRepoRoot(expandedRepo)
 			if err != nil {
 				return a.emitError("skills blueprints", err, common.asJSON)
 			}
@@ -455,7 +459,11 @@ func (a *App) newSkillsValidateCommand() *cobra.Command {
 				Env:               a.envMap(),
 			}
 			if !noRepo {
-				repo, err := config.FindRepoRoot(repoFlag)
+				expandedRepo, err := config.ExpandUserWithEnv(repoFlag, a.envMap(), "")
+				if err != nil {
+					return a.emitError("skills validate", err, common.asJSON)
+				}
+				repo, err := config.FindRepoRoot(expandedRepo)
 				if err != nil {
 					return a.emitError("skills validate", err, common.asJSON)
 				}
@@ -848,7 +856,11 @@ func (c *tailorRepoContext) storeOptions(cacheDirOverride, storageOverride strin
 }
 
 func (a *App) loadTailorRepoConfig(ctx context.Context, repoFlag, homeFlag string) (string, string, *config.Config, error) {
-	repo, err := config.FindRepoRoot(repoFlag)
+	expandedRepo, err := config.ExpandUserWithEnv(repoFlag, a.envMap(), "")
+	if err != nil {
+		return "", "", nil, err
+	}
+	repo, err := config.FindRepoRoot(expandedRepo)
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -870,7 +882,11 @@ func (a *App) loadTailorRepoConfig(ctx context.Context, repoFlag, homeFlag strin
 }
 
 func (a *App) loadTailorRepoContext(ctx context.Context, repoFlag, homeFlag string) (*tailorRepoContext, error) {
-	repo, err := config.FindRepoRoot(repoFlag)
+	expandedRepo, err := config.ExpandUserWithEnv(repoFlag, a.envMap(), "")
+	if err != nil {
+		return nil, err
+	}
+	repo, err := config.FindRepoRoot(expandedRepo)
 	if err != nil {
 		return nil, err
 	}

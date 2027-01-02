@@ -220,7 +220,7 @@ func (a *App) newCheckTestsCommand() *cobra.Command {
 				return a.emitError("check-tests", err, asJSON)
 			}
 
-			repo, err := resolveRepoRoot(args)
+			repo, err := a.resolveRepoRoot(args)
 			if err != nil {
 				return a.emitError("check-tests", err, asJSON)
 			}

@@ -478,31 +478,10 @@ func rawTrailingSepOrDotLeaf(raw, platform string) bool {
 	return leaf == "" || leaf == "." || leaf == ".."
 }
 
-func lookupEnvHomeForPlatform(env map[string]string, platform string) string {
-	plat := platform
-	if plat == "" {
-		plat = runtime.GOOS
-	}
-	if fsutil.IsWindowsPlatform(plat) {
-		if up := strings.TrimSpace(env["USERPROFILE"]); up != "" {
-			return up
-		}
-	}
-	if h := strings.TrimSpace(env["HOME"]); h != "" {
-		return h
-	}
-	if fsutil.IsWindowsPlatform(plat) {
-		if d, p := strings.TrimSpace(env["HOMEDRIVE"]), strings.TrimSpace(env["HOMEPATH"]); d != "" && p != "" {
-			return d + p
-		}
-	}
-	return ""
-}
-
 func resolveHomeBaseForOptions(opts HarnessHookOptions) (rawHome, resolvedHome string, err error) {
 	rawHome = strings.TrimSpace(opts.HomeDir)
 	if rawHome == "" && opts.Env != nil {
-		rawHome = lookupEnvHomeForPlatform(opts.Env, opts.Platform)
+		rawHome = config.LookupEnvHome(opts.Env, opts.Platform)
 	}
 	if rawHome == "" {
 		rawHome, err = os.UserHomeDir()
@@ -589,7 +568,7 @@ func resolveHermesHomeOverride(opts HarnessHookOptions, resolvedHome string) str
 			return cleaned
 		}
 		if opts.Env != nil {
-			envHome := lookupEnvHomeForPlatform(opts.Env, opts.Platform)
+			envHome := config.LookupEnvHome(opts.Env, opts.Platform)
 			if envHome == "" {
 				return cleaned
 			}

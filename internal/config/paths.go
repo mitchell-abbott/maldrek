@@ -25,7 +25,18 @@ type ResolveOptions struct {
 	Platform string
 }
 
-func lookupEnvHome(env map[string]string, plat string) string {
+// LookupEnvHome resolves a user home directory from an explicit env map for
+// platform (defaulting to runtime.GOOS when empty): trimmed USERPROFILE on
+// Windows, then HOME, then HOMEDRIVE+HOMEPATH on Windows.
+// Returns "" when env is nil or no home variable is set.
+func LookupEnvHome(env map[string]string, platform string) string {
+	if len(env) == 0 {
+		return ""
+	}
+	plat := strings.TrimSpace(platform)
+	if plat == "" {
+		plat = runtime.GOOS
+	}
 	if fsutil.IsWindowsPlatform(plat) {
 		if up := strings.TrimSpace(env["USERPROFILE"]); up != "" {
 			return up
@@ -60,7 +71,7 @@ func ExpandUserWithEnv(p string, env map[string]string, platform string) (string
 	}
 	var home string
 	if env != nil {
-		home = lookupEnvHome(env, plat)
+		home = LookupEnvHome(env, plat)
 		if home == "" {
 			return "", errors.New("unable to expand '~' from explicit environment (HOME/USERPROFILE not set)")
 		}
@@ -160,7 +171,7 @@ func resolveHomeEnv(opts ResolveOptions) (plat string, homePath string, customHo
 			return "", "", false, nil, wrapConfigError(err, "unable to determine user home directory: %v", err)
 		}
 	} else {
-		rawRealHome = lookupEnvHome(opts.Env, plat)
+		rawRealHome = LookupEnvHome(opts.Env, plat)
 		if rawRealHome == "" && opts.HomeDir == "" {
 			rawRealHome, err = os.UserHomeDir()
 			if err != nil {
@@ -302,7 +313,7 @@ func ExternalStateDir(repoRoot string, opts ResolveOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	expanded, err := ExpandUser(repoRoot)
+	expanded, err := ExpandUserWithEnv(repoRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return "", wrapConfigError(err, "unable to resolve repository root %s: %v", repoRoot, err)
 	}
@@ -350,17 +361,23 @@ func canonicalExternalStateRepoPath(resolvedRepo, platform string) string {
 	return filepath.Join(canonicalBase, rel)
 }
 
-func expandExcludeEntry(entry, homeDir string) (string, bool) {
+func expandExcludeEntryWithEnv(entry, homeDir string, env map[string]string, platform string) (string, bool) {
 	if entry == "" || strings.ContainsRune(entry, 0) {
 		return "", false
 	}
-	if entry == "~" {
+	resolveBase := func() (string, bool) {
 		if homeDir != "" {
-			exp, err := ExpandUser(homeDir)
+			exp, err := ExpandUserWithEnv(homeDir, env, platform)
 			if err != nil {
 				return "", false
 			}
 			return exp, true
+		}
+		if env != nil {
+			if h := LookupEnvHome(env, platform); h != "" {
+				return h, true
+			}
+			return "", false
 		}
 		h, err := os.UserHomeDir()
 		if err != nil {
@@ -368,20 +385,13 @@ func expandExcludeEntry(entry, homeDir string) (string, bool) {
 		}
 		return h, true
 	}
+	if entry == "~" {
+		return resolveBase()
+	}
 	if strings.HasPrefix(entry, "~/") || strings.HasPrefix(entry, `~\`) {
-		var base string
-		if homeDir != "" {
-			exp, err := ExpandUser(homeDir)
-			if err != nil {
-				return "", false
-			}
-			base = exp
-		} else {
-			h, err := os.UserHomeDir()
-			if err != nil {
-				return "", false
-			}
-			base = h
+		base, ok := resolveBase()
+		if !ok {
+			return "", false
 		}
 		rest := strings.TrimLeft(entry[2:], `/\`)
 		if rest == "" {
@@ -395,21 +405,20 @@ func expandExcludeEntry(entry, homeDir string) (string, bool) {
 	return "", false
 }
 
-// IsPathExcluded reports whether resolved target falls under any expanded entry in excludePaths.
-func IsPathExcluded(target string, excludePaths []string, homeDir string) bool {
+func isPathExcludedWithEnv(target string, excludePaths []string, homeDir string, env map[string]string, platform string) bool {
 	if len(excludePaths) == 0 {
 		return false
 	}
 	var expandedTarget string
 	if target == "~" || strings.HasPrefix(target, "~/") || strings.HasPrefix(target, `~\`) {
 		var ok bool
-		expandedTarget, ok = expandExcludeEntry(target, homeDir)
+		expandedTarget, ok = expandExcludeEntryWithEnv(target, homeDir, env, platform)
 		if !ok {
 			return false
 		}
 	} else {
 		var err error
-		expandedTarget, err = ExpandUser(target)
+		expandedTarget, err = ExpandUserWithEnv(target, env, platform)
 		if err != nil {
 			return false
 		}
@@ -420,7 +429,7 @@ func IsPathExcluded(target string, excludePaths []string, homeDir string) bool {
 	}
 	for _, raw := range excludePaths {
 		entry := strings.TrimSpace(raw)
-		expandedExcl, ok := expandExcludeEntry(entry, homeDir)
+		expandedExcl, ok := expandExcludeEntryWithEnv(entry, homeDir, env, platform)
 		if !ok {
 			continue
 		}
@@ -433,6 +442,11 @@ func IsPathExcluded(target string, excludePaths []string, homeDir string) bool {
 		}
 	}
 	return false
+}
+
+// IsPathExcluded reports whether resolved target falls under any expanded entry in excludePaths.
+func IsPathExcluded(target string, excludePaths []string, homeDir string) bool {
+	return isPathExcludedWithEnv(target, excludePaths, homeDir, nil, "")
 }
 
 // FindRepoRoot walks upward from start to locate the nearest .maldrek.toml

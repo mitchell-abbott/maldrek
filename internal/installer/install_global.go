@@ -1041,17 +1041,7 @@ func resolveGlobalInstallEnv(opts InstallGlobalOptions) (*globalInstallEnv, erro
 	} else {
 		var rawHome string
 		if opts.Env != nil {
-			if fsutil.IsWindowsPlatform(plat) {
-				rawHome = strings.TrimSpace(opts.Env["USERPROFILE"])
-			}
-			if rawHome == "" {
-				rawHome = strings.TrimSpace(opts.Env["HOME"])
-			}
-			if rawHome == "" && fsutil.IsWindowsPlatform(plat) {
-				if d, p := strings.TrimSpace(opts.Env["HOMEDRIVE"]), strings.TrimSpace(opts.Env["HOMEPATH"]); d != "" && p != "" {
-					rawHome = d + p
-				}
-			}
+			rawHome = config.LookupEnvHome(opts.Env, plat)
 		}
 		if rawHome == "" {
 			var err error
@@ -1100,7 +1090,7 @@ func collectManagedUninstallSkills(env *globalInstallEnv) ([]string, error) {
 		}
 	}
 	if env.explicitKitRoot != "" {
-		expanded, err := config.ExpandUser(env.explicitKitRoot)
+		expanded, err := config.ExpandUserWithEnv(env.explicitKitRoot, env.resolveOpts.Env, env.plat)
 		if err != nil {
 			return nil, err
 		}
@@ -1269,7 +1259,7 @@ func runGlobalUninstall(env *globalInstallEnv, opts InstallGlobalOptions) ([]Ins
 func resolveGlobalKitSource(env *globalInstallEnv) (*globalKitSource, error) {
 	switch {
 	case env.explicitKitRoot != "":
-		expanded, err := config.ExpandUser(env.explicitKitRoot)
+		expanded, err := config.ExpandUserWithEnv(env.explicitKitRoot, env.resolveOpts.Env, env.plat)
 		if err != nil {
 			return nil, err
 		}

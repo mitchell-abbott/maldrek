@@ -123,7 +123,7 @@ func (a *App) RunWithProgram(argv0 string, args []string) int {
 		if parsed.shouldHeal {
 			healOpts := hooks.LegacyHealOptions{
 				HomeDir:  parsed.homeFlag,
-				RepoRoot: resolveLegacyHealRepoRootPureFS(parsed),
+				RepoRoot: resolveLegacyHealRepoRootPureFS(parsed, a.envMap()),
 				Env:      a.envMap(),
 			}
 			if hooks.HasLegacyUserArtifacts(healOpts) || (healOpts.RepoRoot != "" && hooks.HasLegacyGitHooks(healOpts.RepoRoot)) {
@@ -258,9 +258,12 @@ func parseLegacyInvocationArgs(args []string) legacyInvocationArgs {
 	return parsed
 }
 
-func resolveGitRepoRootPureFS(dir string) string {
+func resolveGitRepoRootPureFS(dir string, env map[string]string) string {
 	if strings.TrimSpace(dir) == "" {
 		return ""
+	}
+	if expanded, err := config.ExpandUserWithEnv(dir, env, ""); err == nil {
+		dir = expanded
 	}
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return ""
@@ -273,12 +276,12 @@ func resolveGitRepoRootPureFS(dir string) string {
 	return gitutil.ResolveGitControlDirsPureFS(dir).GitRoot
 }
 
-func resolveLegacyHealRepoRootPureFS(parsed legacyInvocationArgs) string {
+func resolveLegacyHealRepoRootPureFS(parsed legacyInvocationArgs, env map[string]string) string {
 	if parsed.repoFlag != "" {
-		return resolveGitRepoRootPureFS(parsed.repoFlag)
+		return resolveGitRepoRootPureFS(parsed.repoFlag, env)
 	}
 	for _, tok := range parsed.positional {
-		if root := resolveGitRepoRootPureFS(tok); root != "" {
+		if root := resolveGitRepoRootPureFS(tok, env); root != "" {
 			return root
 		}
 	}
@@ -286,7 +289,7 @@ func resolveLegacyHealRepoRootPureFS(parsed legacyInvocationArgs) string {
 		return ""
 	}
 	if wd, err := os.Getwd(); err == nil && wd != "" {
-		return resolveGitRepoRootPureFS(wd)
+		return resolveGitRepoRootPureFS(wd, env)
 	}
 	return ""
 }
@@ -845,8 +848,12 @@ func resolveRepoArg(args []string) string {
 	return "."
 }
 
-func resolveRepoRoot(args []string) (string, error) {
-	return config.FindRepoRoot(resolveRepoArg(args))
+func (a *App) resolveRepoRoot(args []string) (string, error) {
+	expandedRepo, err := config.ExpandUserWithEnv(resolveRepoArg(args), a.envMap(), "")
+	if err != nil {
+		return "", err
+	}
+	return config.FindRepoRoot(expandedRepo)
 }
 
 func (a *App) resolveRepoArgAndHome(args []string, homeFlag string) (repoArg, homeDir string, err error) {
@@ -854,7 +861,12 @@ func (a *App) resolveRepoArgAndHome(args []string, homeFlag string) (repoArg, ho
 	if err != nil {
 		return "", "", err
 	}
-	return resolveRepoArg(args), homeDir, nil
+	rawRepo := resolveRepoArg(args)
+	expandedRepo, err := config.ExpandUserWithEnv(rawRepo, a.envMap(), "")
+	if err != nil {
+		return "", "", err
+	}
+	return expandedRepo, homeDir, nil
 }
 
 func (a *App) resolveHomeAndRepoFromArg(repoArg, homeFlag string) (homeDir, repo string, err error) {
@@ -862,7 +874,11 @@ func (a *App) resolveHomeAndRepoFromArg(repoArg, homeFlag string) (homeDir, repo
 	if err != nil {
 		return "", "", err
 	}
-	repo, err = config.FindRepoRoot(repoArg)
+	expandedRepo, err := config.ExpandUserWithEnv(repoArg, a.envMap(), "")
+	if err != nil {
+		return "", "", err
+	}
+	repo, err = config.FindRepoRoot(expandedRepo)
 	if err != nil {
 		return "", "", err
 	}
@@ -920,7 +936,7 @@ func (a *App) newRepoCommand(
 		Short: short,
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			repo, err := resolveRepoRoot(args)
+			repo, err := a.resolveRepoRoot(args)
 			if err != nil {
 				return a.emitError(errName, err, *asJSON)
 			}

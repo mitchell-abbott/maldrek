@@ -1259,6 +1259,9 @@ func resolveFirstTildeHome(opts GuardOptions) string {
 	if h := strings.TrimSpace(opts.HomeDir); h != "" {
 		return h
 	}
+	if opts.Env != nil {
+		return config.LookupEnvHome(opts.Env, opts.Platform)
+	}
 	if h := strings.TrimSpace(lookupEnv(opts.Env, "HOME")); h != "" {
 		return h
 	}
@@ -2364,14 +2367,16 @@ func EvaluateGuard(
 	if effectiveRoot != "" {
 		if simWinDrivePath {
 			initialRoot = effectiveRoot
-		} else if r, rerr := resolveHookRepoRoot(effectiveRoot); rerr == nil {
-			initialRoot = r
 		} else {
-			expanded, expErr := config.ExpandUser(effectiveRoot)
-			if expErr != nil {
-				expanded = effectiveRoot
+			envRoot := effectiveRoot
+			if exp, expErr := config.ExpandUserWithEnv(effectiveRoot, opts.Env, opts.Platform); expErr == nil {
+				envRoot = exp
 			}
-			initialRoot = filepath.Clean(expanded)
+			if r, rerr := resolveHookRepoRoot(envRoot); rerr == nil {
+				initialRoot = r
+			} else {
+				initialRoot = filepath.Clean(envRoot)
+			}
 		}
 	}
 
@@ -2401,7 +2406,7 @@ func EvaluateGuard(
 		if simWinCwd {
 			effectiveCwd = rawCwd
 		} else {
-			expandedCwd, expErr := config.ExpandUser(rawCwd)
+			expandedCwd, expErr := config.ExpandUserWithEnv(rawCwd, opts.Env, opts.Platform)
 			if expErr != nil {
 				expandedCwd = rawCwd
 			}

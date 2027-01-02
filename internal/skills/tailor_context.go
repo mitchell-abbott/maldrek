@@ -404,15 +404,23 @@ func (p RepoContextPacket) MarshalJSON() ([]byte, error) {
 // case-insensitive OSes (windows/darwin), and returns a deterministic 16-char
 // lowercase hex SHA-256 prefix identifying the repository in the external cache.
 func RepoCacheID(repoRoot string) (string, error) {
-	return repoCacheIDForOS(repoRoot, runtime.GOOS)
+	return repoCacheIDWithEnv(repoRoot, nil, runtime.GOOS)
+}
+
+func repoCacheIDWithEnv(repoRoot string, env map[string]string, platform string) (string, error) {
+	return repoCacheIDForOSWithEnv(repoRoot, runtime.GOOS, env, platform)
 }
 
 func repoCacheIDForOS(repoRoot, goos string) (string, error) {
+	return repoCacheIDForOSWithEnv(repoRoot, goos, nil, goos)
+}
+
+func repoCacheIDForOSWithEnv(repoRoot, goos string, env map[string]string, platform string) (string, error) {
 	trimmed := strings.TrimSpace(repoRoot)
 	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
 		return "", newSkillsError("repository root must be a non-empty valid path")
 	}
-	expanded, err := config.ExpandUser(trimmed)
+	expanded, err := config.ExpandUserWithEnv(trimmed, env, platform)
 	if err != nil {
 		return "", wrapSkillsError(err, "unable to expand repository root %q: %v", prescreens.RedactSecretsInText(repoRoot), err)
 	}

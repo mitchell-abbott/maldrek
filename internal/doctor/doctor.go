@@ -1205,7 +1205,7 @@ func resolveKitRootsForDoctor(
 	kitRoot string,
 ) (resolvedKit, sourceKitRoot string, err error) {
 	if kitRoot != "" {
-		expanded, err := config.ExpandUser(kitRoot)
+		expanded, err := config.ExpandUserWithEnv(kitRoot, resolveOpts.Env, resolveOpts.Platform)
 		if err != nil {
 			return "", "", &config.ConfigError{Msg: fmt.Sprintf("unable to resolve kit root %s: %v", kitRoot, err), Err: err}
 		}
@@ -2890,7 +2890,7 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 		ctx = context.Background()
 	}
 
-	expandedRepo, err := config.ExpandUser(repoRoot)
+	expandedRepo, err := config.ExpandUserWithEnv(repoRoot, opts.Env, opts.Platform)
 	if err != nil {
 		return nil, &config.ConfigError{
 			Msg: fmt.Sprintf("unable to resolve repository directory %s: %v", repoRoot, err),
@@ -2943,21 +2943,7 @@ func RunDoctor(ctx context.Context, repoRoot string, opts DoctorOptions) (*Docto
 	} else {
 		var rawHome string
 		if opts.Env != nil {
-			plat := opts.Platform
-			if plat == "" {
-				plat = runtime.GOOS
-			}
-			if fsutil.IsWindowsPlatform(plat) {
-				rawHome = strings.TrimSpace(opts.Env["USERPROFILE"])
-			}
-			if rawHome == "" {
-				rawHome = strings.TrimSpace(opts.Env["HOME"])
-			}
-			if rawHome == "" && fsutil.IsWindowsPlatform(plat) {
-				if d, p := strings.TrimSpace(opts.Env["HOMEDRIVE"]), strings.TrimSpace(opts.Env["HOMEPATH"]); d != "" && p != "" {
-					rawHome = d + p
-				}
-			}
+			rawHome = config.LookupEnvHome(opts.Env, opts.Platform)
 		}
 		if rawHome == "" {
 			var herr error

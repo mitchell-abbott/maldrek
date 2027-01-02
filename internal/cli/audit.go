@@ -173,7 +173,7 @@ func (a *App) newAuditPrepCommand() *cobra.Command {
 					if maxBytesFlag > 0 {
 						mbPtr = sweepprep.Int(maxBytesFlag)
 					}
-					if tok, _, terr := sweepprep.ResolveEffectiveContextTokens(cfg, sweepprep.SweepOptions{ContextTokens: ctPtr}); terr == nil {
+					if tok, _, terr := sweepprep.ResolveEffectiveContextTokens(cfg, sweepprep.SweepOptions{ContextTokens: ctPtr, Env: a.envMap()}); terr == nil {
 						ctxTokens = tok
 						if lmb, _, lerr := sweepprep.ResolveMultiLaneThresholds(tok, mbPtr); lerr == nil {
 							laneMaxBytes = lmb

@@ -1026,14 +1026,18 @@ func (a *App) newHooksHarnessListCommand() *cobra.Command {
 	return cmd
 }
 
-func resolveHarnessCommandRepo(cmd *cobra.Command, args []string, repoFlag string, userFlag bool) (string, error) {
+func resolveHarnessCommandRepo(cmd *cobra.Command, args []string, repoFlag string, userFlag bool, env map[string]string) (string, error) {
 	repoArg, err := resolveOptionalRepoFlagOrArg(cmd, args, repoFlag)
 	if err != nil {
 		return "", err
 	}
 	explicitRepo := len(args) == 1 || cmd.Flags().Changed("repo")
 	if !userFlag || explicitRepo {
-		return config.FindRepoRoot(repoArg)
+		expandedRepo, eerr := config.ExpandUserWithEnv(repoArg, env, "")
+		if eerr != nil {
+			return "", eerr
+		}
+		return config.FindRepoRoot(expandedRepo)
 	}
 	if found, ferr := config.FindRepoRoot("."); ferr == nil {
 		return found, nil
@@ -1066,7 +1070,7 @@ func (a *App) resolveHarnessHookOptions(cmd *cobra.Command, args []string, f har
 	if err != nil {
 		return "", hooks.HarnessHookOptions{}, a.emitError(cmdName, err, f.common.asJSON)
 	}
-	repo, err := resolveHarnessCommandRepo(cmd, args, f.repo, f.user)
+	repo, err := resolveHarnessCommandRepo(cmd, args, f.repo, f.user, a.envMap())
 	if err != nil {
 		return "", hooks.HarnessHookOptions{}, a.emitError(cmdName, err, f.common.asJSON)
 	}

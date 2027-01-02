@@ -104,6 +104,10 @@ func builtInAuditRubricText(name string) (string, bool) {
 // Custom rubric files reject symlinks/junctions, non-regular files, files > 64 KiB,
 // NUL bytes, and invalid UTF-8. Matched secrets are redacted BEFORE hashing or returning.
 func ReadRubricBounded(repoRoot, rubricArg string) (rubricName, rubricKey, rubricText, rubricSHA256 string, isBuiltIn bool, err error) {
+	return readRubricBoundedWithEnv(repoRoot, rubricArg, nil)
+}
+
+func readRubricBoundedWithEnv(repoRoot, rubricArg string, env map[string]string) (rubricName, rubricKey, rubricText, rubricSHA256 string, isBuiltIn bool, err error) {
 	trimmed := strings.TrimSpace(rubricArg)
 	if trimmed == "" {
 		return "", "", "", "", false, &SweepPrepError{Msg: "--rubric is required (built-in: spec-conformance, docs-clarity, security, performance, or a file path)"}
@@ -113,7 +117,7 @@ func ReadRubricBounded(repoRoot, rubricArg string) (rubricName, rubricKey, rubri
 		return lower, lower, text, sha256HexString(text), true, nil
 	}
 
-	expanded, expErr := config.ExpandUser(trimmed)
+	expanded, expErr := config.ExpandUserWithEnv(trimmed, env, "")
 	if expErr != nil {
 		return "", "", "", "", false, &SweepPrepError{
 			Msg: fmt.Sprintf("unable to resolve --rubric path %s: %s", prescreens.RedactSecretsInText(trimmed), prescreens.RedactSecretsInText(expErr.Error())),
@@ -835,7 +839,7 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 		}, nil
 	}
 
-	rubricName, rubricKey, rubricText, rubricSHA256, _, err := ReadRubricBounded(root, opts.Rubric)
+	rubricName, rubricKey, rubricText, rubricSHA256, _, err := readRubricBoundedWithEnv(root, opts.Rubric, opts.ResolveOpts.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -937,6 +941,7 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 	if rubricKey == "spec-conformance" {
 		archSpec, sErr := resolveArchitectSpecForSweep(root, cfg.Mode, branch, resolvedHome, false, SweepOptions{
 			ArchSpecPath: opts.ArchSpecPath,
+			Env:          opts.ResolveOpts.Env,
 		})
 		if sErr != nil {
 			return nil, sErr
@@ -954,7 +959,7 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 	if opts.MaxBytes > 0 {
 		maxBytesPtr = Int(opts.MaxBytes)
 	}
-	tokens, _, err := ResolveEffectiveContextTokens(cfg, SweepOptions{ContextTokens: ctxTokPtr})
+	tokens, _, err := ResolveEffectiveContextTokens(cfg, SweepOptions{ContextTokens: ctxTokPtr, Env: opts.ResolveOpts.Env})
 	if err != nil {
 		return nil, err
 	}
@@ -1021,7 +1026,7 @@ func PrepareAudit(ctx context.Context, opts AuditPrepOptions) (*AuditPrepResult,
 	}
 
 	if strings.TrimSpace(opts.OutPath) != "" {
-		written, werr := writeBundleSafely(opts.OutPath, root, res.BundleMarkdown)
+		written, werr := writeBundleSafely(opts.OutPath, root, res.BundleMarkdown, opts.ResolveOpts.Env)
 		if werr != nil {
 			return nil, werr
 		}
