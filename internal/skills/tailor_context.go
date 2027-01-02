@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -47,6 +48,8 @@ const (
 
 	// maxExtractedScripts caps extracted scripts/targets per manifest.
 	maxExtractedScripts = 12
+
+	structuralManifestHashVersion = "v2-structural"
 )
 
 var (
@@ -446,6 +449,132 @@ type hashedFileEntry struct {
 	content string
 }
 
+type extractedManifest struct {
+	Summary     ManifestSummary // Display-capped (<=24 KeyDeps, <=12 Scripts)
+	AllDeps     []string        // Uncapped, sanitized, unique direct dependencies
+	AllScripts  []string        // Uncapped, sanitized, unique scripts/targets
+	ParseFailed bool            // True when structured JSON/TOML/YAML decoding failed
+}
+
+type structuralManifestEntry struct {
+	relPath    string
+	rawContent string
+	extracted  extractedManifest
+}
+
+func normalizeDepForStructuralHash(ecosystem, dep string) string {
+	switch ecosystem {
+	case "JVM / Gradle":
+		return normalizeGradleDepForHash(dep)
+	case "Docker":
+		return normalizeDockerImageForHash(dep)
+	default:
+		return dep
+	}
+}
+
+func normalizeGradleDepForHash(dep string) string {
+	if at := strings.IndexByte(dep, '@'); at > 0 {
+		dep = dep[:at]
+	}
+	parts := strings.Split(dep, ":")
+	if len(parts) >= 2 && parts[0] != "" && parts[1] != "" {
+		return parts[0] + ":" + parts[1]
+	}
+	return dep
+}
+
+func normalizeDockerImageForHash(ref string) string {
+	if at := strings.IndexByte(ref, '@'); at > 0 {
+		ref = ref[:at]
+	}
+	lastSlash := strings.LastIndexByte(ref, '/')
+	lastColon := strings.LastIndexByte(ref, ':')
+	if lastColon > lastSlash && lastColon > 0 {
+		ref = ref[:lastColon]
+	}
+	return ref
+}
+
+func canonicalSortedUnique(items []string, normalize func(string) string) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(items))
+	seen := make(map[string]bool, len(items))
+	for _, item := range items {
+		v := item
+		if normalize != nil {
+			v = normalize(v)
+		}
+		v = sanitizeFact(v)
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func computeStructuralStackManifestHash(entries []structuralManifestEntry) string {
+	if len(entries) == 0 {
+		return "none"
+	}
+	sorted := slices.Clone(entries)
+	sort.Slice(sorted, func(i, j int) bool {
+		pi := filepath.ToSlash(sorted[i].relPath)
+		pj := filepath.ToSlash(sorted[j].relPath)
+		if pi != pj {
+			return pi < pj
+		}
+		return sorted[i].relPath < sorted[j].relPath
+	})
+	h := sha256.New()
+	_, _ = h.Write([]byte(structuralManifestHashVersion))
+	_, _ = h.Write([]byte{0})
+	for _, e := range sorted {
+		canonPath := filepath.ToSlash(e.relPath)
+		eco := sanitizeFact(e.extracted.Summary.Ecosystem)
+		if e.extracted.ParseFailed || eco == "" || eco == "unknown" {
+			normalized := strings.ReplaceAll(strings.ReplaceAll(e.rawContent, "\r\n", "\n"), "\r", "\n")
+			_, _ = h.Write([]byte("raw\x00"))
+			_, _ = h.Write([]byte(strconv.Itoa(len(canonPath))))
+			_, _ = h.Write([]byte{':'})
+			_, _ = h.Write([]byte(canonPath))
+			_, _ = h.Write([]byte{0})
+			_, _ = h.Write([]byte(strconv.Itoa(len(normalized))))
+			_, _ = h.Write([]byte{':'})
+			_, _ = h.Write([]byte(normalized))
+			_, _ = h.Write([]byte{'\n'})
+			continue
+		}
+		langs := canonicalSortedUnique(e.extracted.Summary.Languages, nil)
+		rt := sanitizeFact(e.extracted.Summary.Runtime)
+		deps := canonicalSortedUnique(e.extracted.AllDeps, func(d string) string {
+			return normalizeDepForStructuralHash(eco, d)
+		})
+		scripts := canonicalSortedUnique(e.extracted.AllScripts, nil)
+		_, _ = h.Write([]byte("struct\x00"))
+		_, _ = h.Write([]byte(strconv.Itoa(len(canonPath))))
+		_, _ = h.Write([]byte{':'})
+		_, _ = h.Write([]byte(canonPath))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(eco))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(strings.Join(langs, "\x1f")))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(rt))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(strings.Join(deps, "\x1f")))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(strings.Join(scripts, "\x1f")))
+		_, _ = h.Write([]byte{'\n'})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 func computeDeterministicHash(entries []hashedFileEntry) string {
 	if len(entries) == 0 {
 		return "none"
@@ -727,7 +856,7 @@ func InspectRepoContext(
 	}
 
 	manifests := make([]ManifestSummary, 0)
-	manifestHashEntries := make([]hashedFileEntry, 0)
+	manifestEntries := make([]structuralManifestEntry, 0)
 	langSet := make(map[string]bool)
 	ecoSet := make(map[string]bool)
 	runtimeSet := make(map[string]bool)
@@ -771,11 +900,13 @@ func InspectRepoContext(
 			continue
 		}
 		inspectedCount++
-		manifestHashEntries = append(manifestHashEntries, hashedFileEntry{
-			relPath: relPath,
-			content: content,
+		extracted := extractManifestWithDetails(relPath, content)
+		manifestEntries = append(manifestEntries, structuralManifestEntry{
+			relPath:    relPath,
+			rawContent: content,
+			extracted:  extracted,
 		})
-		summary := extractManifestSummary(relPath, content)
+		summary := extracted.Summary
 		summary.Path = sanitizeFact(relPath)
 		manifests = append(manifests, summary)
 		addEco(summary.Ecosystem)
@@ -929,7 +1060,7 @@ func InspectRepoContext(
 		RepoCacheID: cacheID,
 		Fingerprint: TailorFingerprint{
 			MaldrekVersion:    ver,
-			StackManifestHash: computeDeterministicHash(manifestHashEntries),
+			StackManifestHash: computeStructuralStackManifestHash(manifestEntries),
 			RulesHash:         computeDeterministicHash(rulesHashEntries),
 		},
 		Languages:  nonNilStrings(languages),
@@ -1085,96 +1216,133 @@ func extractPolicyText(raw string) string {
 	return strings.Trim(cleaned, "\n")
 }
 
+func capManifestSummary(s ManifestSummary) ManifestSummary {
+	if len(s.KeyDeps) > maxExtractedDeps {
+		s.KeyDeps = slices.Clone(s.KeyDeps[:maxExtractedDeps])
+	} else {
+		s.KeyDeps = slices.Clone(s.KeyDeps)
+	}
+	if len(s.Scripts) > maxExtractedScripts {
+		s.Scripts = slices.Clone(s.Scripts[:maxExtractedScripts])
+	} else {
+		s.Scripts = slices.Clone(s.Scripts)
+	}
+	return s
+}
+
+func finishExtractedManifest(s ManifestSummary, parseFailed bool) extractedManifest {
+	return extractedManifest{
+		Summary:     capManifestSummary(s),
+		AllDeps:     s.KeyDeps,
+		AllScripts:  s.Scripts,
+		ParseFailed: parseFailed,
+	}
+}
+
 func extractManifestSummary(relPath, content string) ManifestSummary {
+	return extractManifestWithDetails(relPath, content).Summary
+}
+
+func extractManifestWithDetails(relPath, content string) extractedManifest {
+	content = strings.ReplaceAll(strings.ReplaceAll(content, "\r\n", "\n"), "\r", "\n")
 	lower := strings.ToLower(path.Base(relPath))
-	// Structured JSON/TOML/YAML parsers decode full values before redaction via sanitizeFact
+	// Structured JSON/TOML/YAML decoders parse full values before redaction via sanitizeFact
 	// (so inline-secret redaction cannot break JSON/TOML/YAML syntax such as turning unquoted
 	// tokens into `***REDACTED***` alias markers).
 	switch {
 	case lower == "package.json":
-		return parsePackageJSONSummary(relPath, content)
+		s, failed := extractPackageJSON(relPath, content)
+		return finishExtractedManifest(s, failed)
 	case lower == "pyproject.toml":
-		return parsePyprojectTOMLSummary(relPath, content)
+		s, failed := extractPyprojectTOML(relPath, content)
+		return finishExtractedManifest(s, failed)
 	case lower == "cargo.toml":
-		return parseCargoTOMLSummary(relPath, content)
+		s, failed := extractCargoTOML(relPath, content)
+		return finishExtractedManifest(s, failed)
 	case lower == "composer.json":
-		return parseComposerJSONSummary(relPath, content)
+		s, failed := extractComposerJSON(relPath, content)
+		return finishExtractedManifest(s, failed)
 	case lower == "gleam.toml":
-		return parseGleamTOMLSummary(relPath, content)
+		s, failed := extractGleamTOML(relPath, content)
+		return finishExtractedManifest(s, failed)
 	case lower == "renv.lock":
-		return parseRenvLockSummary(relPath, content)
+		s, failed := extractRenvLock(relPath, content)
+		return finishExtractedManifest(s, failed)
 	case strings.HasSuffix(lower, ".uproject"):
-		return parseUProjectSummary(relPath, content)
+		s, failed := extractUProject(relPath, content)
+		return finishExtractedManifest(s, failed)
 	case lower == "pubspec.yaml":
-		return parsePubspecYAMLSummary(relPath, content)
+		s, failed := extractPubspecYAML(relPath, content)
+		return finishExtractedManifest(s, failed)
 	case lower == "chart.yaml":
-		return parseChartYAMLSummary(relPath, content)
+		s, failed := extractChartYAML(relPath, content)
+		return finishExtractedManifest(s, failed)
 	case lower == "docker-compose.yml":
-		return parseDockerComposeSummary(relPath, content)
+		s, failed := extractDockerCompose(relPath, content)
+		return finishExtractedManifest(s, failed)
 	}
 
-	// All regex/line-based manifest parsers receive secret-redacted text BEFORE
+	// All regex/line-based manifest extractors receive secret-redacted text BEFORE
 	// any length-bounded regex capture so secrets can never be truncated below
 	// redaction-pattern length.
 	redacted := redactTailorContextSecrets(content)
 	switch {
 	case lower == "go.mod":
-		return parseGoModSummary(relPath, redacted)
+		return finishExtractedManifest(parseGoModSummary(relPath, redacted), false)
 	case lower == "requirements.txt":
-		return parseRequirementsTxtSummary(relPath, redacted)
+		return finishExtractedManifest(parseRequirementsTxtSummary(relPath, redacted), false)
 	case lower == "pom.xml":
-		return parsePomXMLSummary(relPath, redacted)
+		return finishExtractedManifest(parsePomXMLSummary(relPath, redacted), false)
 	case lower == "build.gradle" || lower == "build.gradle.kts":
-		return parseGradleSummary(relPath, redacted, lower == "build.gradle.kts")
+		return finishExtractedManifest(parseGradleSummary(relPath, redacted, lower == "build.gradle.kts"), false)
 	case lower == "gemfile":
-		return parseGemfileSummary(relPath, redacted)
+		return finishExtractedManifest(parseGemfileSummary(relPath, redacted), false)
 	case lower == "package.swift":
-		return parsePackageSwiftSummary(relPath, redacted)
+		return finishExtractedManifest(parsePackageSwiftSummary(relPath, redacted), false)
 	case lower == "project.godot":
-		return parseGodotSummary(relPath, redacted)
+		return finishExtractedManifest(parseGodotSummary(relPath, redacted), false)
 	case lower == "mix.exs":
-		return parseMixExsSummary(relPath, redacted)
+		return finishExtractedManifest(parseMixExsSummary(relPath, redacted), false)
 	case lower == "build.zig":
-		return parseBuildZigSummary(relPath, redacted)
+		return finishExtractedManifest(parseBuildZigSummary(relPath, redacted), false)
 	case lower == "build.zig.zon":
-		return parseBuildZigZonSummary(relPath, redacted)
+		return finishExtractedManifest(parseBuildZigZonSummary(relPath, redacted), false)
 	case lower == "build.sbt":
-		return parseBuildSbtSummary(relPath, redacted)
+		return finishExtractedManifest(parseBuildSbtSummary(relPath, redacted), false)
 	case lower == "cmakelists.txt":
-		return parseCMakeSummary(relPath, redacted)
+		return finishExtractedManifest(parseCMakeSummary(relPath, redacted), false)
 	case lower == "description":
-		return parseRDescriptionSummary(relPath, redacted)
+		return finishExtractedManifest(parseRDescriptionSummary(relPath, redacted), false)
 	case lower == "cpanfile":
-		return parseCpanfileSummary(relPath, redacted)
+		return finishExtractedManifest(parseCpanfileSummary(relPath, redacted), false)
 	case lower == "makefile.pl":
-		return parsePerlBuildPLSummary(relPath, redacted, "Perl / ExtUtils::MakeMaker")
+		return finishExtractedManifest(parsePerlBuildPLSummary(relPath, redacted, "Perl / ExtUtils::MakeMaker"), false)
 	case lower == "build.pl":
-		return parsePerlBuildPLSummary(relPath, redacted, "Perl / Module::Build")
+		return finishExtractedManifest(parsePerlBuildPLSummary(relPath, redacted, "Perl / Module::Build"), false)
 	case lower == ".terraform.lock.hcl" || lower == "versions.tf":
-		return parseTerraformManifestSummary(relPath, redacted)
+		return finishExtractedManifest(parseTerraformManifestSummary(relPath, redacted), false)
 	case lower == "makefile":
-		return parseMakefileSummary(relPath, redacted)
+		return finishExtractedManifest(parseMakefileSummary(relPath, redacted), false)
 	case lower == "dockerfile":
-		return parseDockerfileSummary(relPath, redacted)
+		return finishExtractedManifest(parseDockerfileSummary(relPath, redacted), false)
 	case strings.HasSuffix(lower, ".csproj"):
-		return parseDotNetProjSummary(relPath, redacted, "C#")
+		return finishExtractedManifest(parseDotNetProjSummary(relPath, redacted, "C#"), false)
 	case strings.HasSuffix(lower, ".vbproj"):
-		return parseDotNetProjSummary(relPath, redacted, "VB.NET")
+		return finishExtractedManifest(parseDotNetProjSummary(relPath, redacted, "VB.NET"), false)
 	case strings.HasSuffix(lower, ".fsproj"):
-		return parseDotNetProjSummary(relPath, redacted, "F#")
+		return finishExtractedManifest(parseDotNetProjSummary(relPath, redacted, "F#"), false)
 	case strings.HasSuffix(lower, ".rockspec"):
-		return parseLuaRockspecSummary(relPath, redacted)
+		return finishExtractedManifest(parseLuaRockspecSummary(relPath, redacted), false)
 	case strings.HasSuffix(lower, ".psd1"):
-		return parsePowerShellPSD1Summary(relPath, redacted)
+		return finishExtractedManifest(parsePowerShellPSD1Summary(relPath, redacted), false)
 	default:
-		return ManifestSummary{Path: relPath, Ecosystem: "unknown"}
+		return extractedManifest{
+			Summary: ManifestSummary{Path: relPath, Ecosystem: "unknown"},
+		}
 	}
 }
 
-func appendCappedUnique(dst []string, seen map[string]bool, val string, capN int) []string {
-	if len(dst) >= capN {
-		return dst
-	}
+func appendUnique(dst []string, seen map[string]bool, val string) []string {
 	v := sanitizeFact(val)
 	if v == "" || seen[v] {
 		return dst
@@ -1217,21 +1385,21 @@ func parseGoModSummary(relPath, content string) ManifestSummary {
 			}
 			fields := strings.Fields(line)
 			if len(fields) >= 1 {
-				summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, fields[0], maxExtractedDeps)
+				summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, fields[0])
 			}
 			continue
 		}
 		if strings.HasPrefix(line, "require ") && !strings.Contains(line, "// indirect") {
 			fields := strings.Fields(line)
 			if len(fields) >= 2 {
-				summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, fields[1], maxExtractedDeps)
+				summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, fields[1])
 			}
 		}
 	}
 	return summary
 }
 
-func parsePackageJSONSummary(relPath, content string) ManifestSummary {
+func extractPackageJSON(relPath, content string) (ManifestSummary, bool) {
 	summary := ManifestSummary{
 		Path:      relPath,
 		Ecosystem: "Node.js",
@@ -1245,7 +1413,7 @@ func parsePackageJSONSummary(relPath, content string) ManifestSummary {
 		Scripts         map[string]string `json:"scripts"`
 	}
 	if err := json.Unmarshal([]byte(content), &pkg); err != nil {
-		return summary
+		return summary, true
 	}
 
 	var rtParts []string
@@ -1277,10 +1445,10 @@ func parsePackageJSONSummary(relPath, content string) ManifestSummary {
 	sort.Strings(devNames)
 	seenDeps := make(map[string]bool)
 	for _, k := range depNames {
-		summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, k, maxExtractedDeps)
+		summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, k)
 	}
 	for _, k := range devNames {
-		summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, k, maxExtractedDeps)
+		summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, k)
 	}
 
 	// Emit script names only (matching composer.json and Makefile) so raw shell
@@ -1292,12 +1460,12 @@ func parsePackageJSONSummary(relPath, content string) ManifestSummary {
 	sort.Strings(scriptNames)
 	seenScripts := make(map[string]bool)
 	for _, k := range scriptNames {
-		summary.Scripts = appendCappedUnique(summary.Scripts, seenScripts, k, maxExtractedScripts)
+		summary.Scripts = appendUnique(summary.Scripts, seenScripts, k)
 	}
-	return summary
+	return summary, false
 }
 
-func parsePyprojectTOMLSummary(relPath, content string) ManifestSummary {
+func extractPyprojectTOML(relPath, content string) (ManifestSummary, bool) {
 	summary := ManifestSummary{
 		Path:      relPath,
 		Ecosystem: "Python",
@@ -1305,7 +1473,7 @@ func parsePyprojectTOMLSummary(relPath, content string) ManifestSummary {
 	}
 	var raw map[string]any
 	if err := toml.Unmarshal([]byte(content), &raw); err != nil {
-		return summary
+		return summary, true
 	}
 	seenDeps := make(map[string]bool)
 	if proj, ok := raw["project"].(map[string]any); ok {
@@ -1320,7 +1488,7 @@ func parsePyprojectTOMLSummary(relPath, content string) ManifestSummary {
 						continue
 					}
 					if m := reqPkgNameRE.FindStringSubmatch(redactedDep); len(m) == 2 {
-						summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, m[1], maxExtractedDeps)
+						summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, m[1])
 					}
 				}
 			}
@@ -1341,7 +1509,7 @@ func parsePyprojectTOMLSummary(relPath, content string) ManifestSummary {
 						}
 						continue
 					}
-					summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, k, maxExtractedDeps)
+					summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, k)
 				}
 			}
 		}
@@ -1354,11 +1522,11 @@ func parsePyprojectTOMLSummary(relPath, content string) ManifestSummary {
 		for _, k := range toolNames {
 			switch strings.ToLower(k) {
 			case "pytest", "ruff", "mypy", "pyright", "black", "flake8", "uv", "hatch", "poetry":
-				summary.Scripts = appendCappedUnique(summary.Scripts, seenScripts, "tool."+k, maxExtractedScripts)
+				summary.Scripts = appendUnique(summary.Scripts, seenScripts, "tool."+k)
 			}
 		}
 	}
-	return summary
+	return summary, false
 }
 
 func parseRequirementsTxtSummary(relPath, content string) ManifestSummary {
@@ -1377,13 +1545,13 @@ func parseRequirementsTxtSummary(relPath, content string) ManifestSummary {
 			continue
 		}
 		if m := reqPkgNameRE.FindStringSubmatch(line); len(m) == 2 {
-			summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, m[1], maxExtractedDeps)
+			summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, m[1])
 		}
 	}
 	return summary
 }
 
-func parseCargoTOMLSummary(relPath, content string) ManifestSummary {
+func extractCargoTOML(relPath, content string) (ManifestSummary, bool) {
 	summary := ManifestSummary{
 		Path:      relPath,
 		Ecosystem: "Rust / Cargo",
@@ -1391,7 +1559,7 @@ func parseCargoTOMLSummary(relPath, content string) ManifestSummary {
 	}
 	var raw map[string]any
 	if err := toml.Unmarshal([]byte(content), &raw); err != nil {
-		return summary
+		return summary, true
 	}
 	var rtParts []string
 	if pkg, ok := raw["package"].(map[string]any); ok {
@@ -1414,11 +1582,11 @@ func parseCargoTOMLSummary(relPath, content string) ManifestSummary {
 			}
 			sort.Strings(keys)
 			for _, k := range keys {
-				summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, k, maxExtractedDeps)
+				summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, k)
 			}
 		}
 	}
-	return summary
+	return summary, false
 }
 
 func parsePomXMLSummary(relPath, content string) ManifestSummary {
@@ -1431,9 +1599,9 @@ func parsePomXMLSummary(relPath, content string) ManifestSummary {
 		summary.Runtime = sanitizeFact("java " + strings.TrimSpace(m[1]))
 	}
 	seenDeps := make(map[string]bool)
-	for _, m := range pomArtifactRE.FindAllStringSubmatch(content, maxExtractedDeps*2) {
+	for _, m := range pomArtifactRE.FindAllStringSubmatch(content, -1) {
 		if len(m) == 2 {
-			summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, m[1], maxExtractedDeps)
+			summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, m[1])
 		}
 	}
 	return summary
@@ -1455,9 +1623,9 @@ func parseGradleSummary(relPath, content string, isKTS bool) ManifestSummary {
 		}
 	}
 	seenDeps := make(map[string]bool)
-	for _, m := range gradleDepRE.FindAllStringSubmatch(content, maxExtractedDeps*2) {
+	for _, m := range gradleDepRE.FindAllStringSubmatch(content, -1) {
 		if len(m) == 2 {
-			summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, m[1], maxExtractedDeps)
+			summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, m[1])
 		}
 	}
 	return summary
@@ -1477,13 +1645,13 @@ func parseGemfileSummary(relPath, content string) ManifestSummary {
 			}
 		}
 		if m := gemDeclRE.FindStringSubmatch(line); len(m) == 2 {
-			summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, m[1], maxExtractedDeps)
+			summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, m[1])
 		}
 	}
 	return summary
 }
 
-func parseComposerJSONSummary(relPath, content string) ManifestSummary {
+func extractComposerJSON(relPath, content string) (ManifestSummary, bool) {
 	summary := ManifestSummary{
 		Path:      relPath,
 		Ecosystem: "PHP / Composer",
@@ -1495,7 +1663,7 @@ func parseComposerJSONSummary(relPath, content string) ManifestSummary {
 		Scripts    map[string]any    `json:"scripts"`
 	}
 	if err := json.Unmarshal([]byte(content), &comp); err != nil {
-		return summary
+		return summary, true
 	}
 	if phpVer := strings.TrimSpace(comp.Require["php"]); phpVer != "" {
 		summary.Runtime = sanitizeFact("php " + phpVer)
@@ -1509,7 +1677,7 @@ func parseComposerJSONSummary(relPath, content string) ManifestSummary {
 	sort.Strings(keys)
 	seenDeps := make(map[string]bool)
 	for _, k := range keys {
-		summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, k, maxExtractedDeps)
+		summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, k)
 	}
 	devKeys := make([]string, 0, len(comp.RequireDev))
 	for k := range comp.RequireDev {
@@ -1517,7 +1685,7 @@ func parseComposerJSONSummary(relPath, content string) ManifestSummary {
 	}
 	sort.Strings(devKeys)
 	for _, k := range devKeys {
-		summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, k, maxExtractedDeps)
+		summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, k)
 	}
 	scriptKeys := make([]string, 0, len(comp.Scripts))
 	for k := range comp.Scripts {
@@ -1526,9 +1694,9 @@ func parseComposerJSONSummary(relPath, content string) ManifestSummary {
 	sort.Strings(scriptKeys)
 	seenScripts := make(map[string]bool)
 	for _, k := range scriptKeys {
-		summary.Scripts = appendCappedUnique(summary.Scripts, seenScripts, k, maxExtractedScripts)
+		summary.Scripts = appendUnique(summary.Scripts, seenScripts, k)
 	}
-	return summary
+	return summary, false
 }
 
 // parseYAMLMappingRoot decodes content into a top-level yaml.MappingNode via
@@ -1569,6 +1737,11 @@ func yamlMappingScalar(m *yaml.Node, targetKey string) (string, bool) {
 }
 
 func parsePubspecYAMLSummary(relPath, content string) ManifestSummary {
+	s, _ := extractPubspecYAML(relPath, content)
+	return capManifestSummary(s)
+}
+
+func extractPubspecYAML(relPath, content string) (ManifestSummary, bool) {
 	summary := ManifestSummary{
 		Path:      relPath,
 		Ecosystem: "Dart / Flutter",
@@ -1576,7 +1749,7 @@ func parsePubspecYAMLSummary(relPath, content string) ManifestSummary {
 	}
 	root := parseYAMLMappingRoot(content)
 	if root == nil {
-		return summary
+		return summary, true
 	}
 	seenDeps := make(map[string]bool)
 	for i := 0; i+1 < len(root.Content); i += 2 {
@@ -1597,14 +1770,14 @@ func parsePubspecYAMLSummary(relPath, content string) ManifestSummary {
 				summary.Runtime = sanitizeFact("dart " + sdkVal)
 			}
 		case "dependencies", "dev_dependencies":
-			for j := 0; j+1 < len(valNode.Content) && len(summary.KeyDeps) < maxExtractedDeps; j += 2 {
+			for j := 0; j+1 < len(valNode.Content); j += 2 {
 				if depName, ok := yamlScalarValue(valNode.Content[j]); ok {
-					summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, depName, maxExtractedDeps)
+					summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, depName)
 				}
 			}
 		}
 	}
-	return summary
+	return summary, false
 }
 
 func parsePackageSwiftSummary(relPath, content string) ManifestSummary {
@@ -1617,9 +1790,9 @@ func parsePackageSwiftSummary(relPath, content string) ManifestSummary {
 		summary.Runtime = sanitizeFact("swift " + m[1])
 	}
 	seenDeps := make(map[string]bool)
-	for _, m := range swiftPkgDepRE.FindAllStringSubmatch(content, maxExtractedDeps*2) {
+	for _, m := range swiftPkgDepRE.FindAllStringSubmatch(content, -1) {
 		if len(m) == 2 {
-			summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, m[1], maxExtractedDeps)
+			summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, m[1])
 		}
 	}
 	return summary
@@ -1650,9 +1823,9 @@ func parseMixExsSummary(relPath, content string) ManifestSummary {
 		summary.Runtime = sanitizeFact("elixir " + m[1])
 	}
 	seenDeps := make(map[string]bool)
-	for _, m := range elixirDepRE.FindAllStringSubmatch(content, maxExtractedDeps*2) {
+	for _, m := range elixirDepRE.FindAllStringSubmatch(content, -1) {
 		if len(m) == 2 {
-			summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, m[1], maxExtractedDeps)
+			summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, m[1])
 		}
 	}
 	return summary
@@ -1670,7 +1843,7 @@ func parseBuildZigSummary(relPath, content string) ManifestSummary {
 	return summary
 }
 
-func parseGleamTOMLSummary(relPath, content string) ManifestSummary {
+func extractGleamTOML(relPath, content string) (ManifestSummary, bool) {
 	summary := ManifestSummary{
 		Path:      relPath,
 		Ecosystem: "Gleam",
@@ -1678,7 +1851,7 @@ func parseGleamTOMLSummary(relPath, content string) ManifestSummary {
 	}
 	var raw map[string]any
 	if err := toml.Unmarshal([]byte(content), &raw); err != nil {
-		return summary
+		return summary, true
 	}
 	if gv, ok := raw["gleam"].(string); ok && strings.TrimSpace(gv) != "" {
 		summary.Runtime = sanitizeFact("gleam " + strings.TrimSpace(gv))
@@ -1692,11 +1865,11 @@ func parseGleamTOMLSummary(relPath, content string) ManifestSummary {
 			}
 			sort.Strings(keys)
 			for _, k := range keys {
-				summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, k, maxExtractedDeps)
+				summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, k)
 			}
 		}
 	}
-	return summary
+	return summary, false
 }
 
 func isIdentByte(b byte) bool {
@@ -1811,7 +1984,7 @@ func parseBuildZigZonSummary(relPath, content string) ManifestSummary {
 					if k < n && content[k] == '=' {
 						k = skipASCIIWhitespace(content, k+1)
 						if k+1 < n && content[k] == '.' && content[k+1] == '{' {
-							summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, content[start:j], maxExtractedDeps)
+							summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, content[start:j])
 							i = k + 1 // land on '{' so next iteration increments depth to 2
 							continue
 						}
@@ -1827,6 +2000,11 @@ func parseBuildZigZonSummary(relPath, content string) ManifestSummary {
 }
 
 func parseChartYAMLSummary(relPath, content string) ManifestSummary {
+	s, _ := extractChartYAML(relPath, content)
+	return capManifestSummary(s)
+}
+
+func extractChartYAML(relPath, content string) (ManifestSummary, bool) {
 	summary := ManifestSummary{
 		Path:      relPath,
 		Ecosystem: "Helm",
@@ -1834,7 +2012,7 @@ func parseChartYAMLSummary(relPath, content string) ManifestSummary {
 	}
 	root := parseYAMLMappingRoot(content)
 	if root == nil {
-		return summary
+		return summary, true
 	}
 	var rtParts []string
 	seenAPIVer := false
@@ -1866,11 +2044,8 @@ func parseChartYAMLSummary(relPath, content string) ManifestSummary {
 				continue
 			}
 			for _, item := range valNode.Content {
-				if len(summary.KeyDeps) >= maxExtractedDeps {
-					break
-				}
 				if depName, ok := yamlMappingScalar(item, "name"); ok {
-					summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, depName, maxExtractedDeps)
+					summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, depName)
 				}
 			}
 		}
@@ -1878,7 +2053,7 @@ func parseChartYAMLSummary(relPath, content string) ManifestSummary {
 	if len(rtParts) > 0 {
 		summary.Runtime = sanitizeFact(strings.Join(rtParts, ", "))
 	}
-	return summary
+	return summary, false
 }
 
 func parseRDescriptionSummary(relPath, content string) ManifestSummary {
@@ -1917,14 +2092,14 @@ func parseRDescriptionSummary(relPath, content string) ManifestSummary {
 		for _, item := range strings.Split(val, ",") {
 			part := strings.TrimSpace(item)
 			if m := rDescPkgRE.FindStringSubmatch(part); len(m) == 2 && m[1] != "R" {
-				summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, m[1], maxExtractedDeps)
+				summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, m[1])
 			}
 		}
 	}
 	return summary
 }
 
-func parseRenvLockSummary(relPath, content string) ManifestSummary {
+func extractRenvLock(relPath, content string) (ManifestSummary, bool) {
 	summary := ManifestSummary{
 		Path:      relPath,
 		Ecosystem: "R / renv",
@@ -1937,7 +2112,7 @@ func parseRenvLockSummary(relPath, content string) ManifestSummary {
 		Packages map[string]any `json:"Packages"`
 	}
 	if err := json.Unmarshal([]byte(content), &lock); err != nil {
-		return summary
+		return summary, true
 	}
 	if strings.TrimSpace(lock.R.Version) != "" {
 		summary.Runtime = sanitizeFact("R " + strings.TrimSpace(lock.R.Version))
@@ -1949,9 +2124,9 @@ func parseRenvLockSummary(relPath, content string) ManifestSummary {
 	sort.Strings(keys)
 	seen := make(map[string]bool)
 	for _, k := range keys {
-		summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seen, k, maxExtractedDeps)
+		summary.KeyDeps = appendUnique(summary.KeyDeps, seen, k)
 	}
-	return summary
+	return summary, false
 }
 
 func parseCpanfileSummary(relPath, content string) ManifestSummary {
@@ -1969,7 +2144,7 @@ func parseCpanfileSummary(relPath, content string) ManifestSummary {
 				}
 				continue
 			}
-			summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seen, m[1], maxExtractedDeps)
+			summary.KeyDeps = appendUnique(summary.KeyDeps, seen, m[1])
 		}
 	}
 	return summary
@@ -1985,11 +2160,11 @@ func parsePerlBuildPLSummary(relPath, content, ecosystem string) ManifestSummary
 		summary.Runtime = sanitizeFact("perl " + strings.TrimSpace(m[1]))
 	}
 	seen := make(map[string]bool)
-	for _, m := range perlBuildDepRE.FindAllStringSubmatch(content, maxExtractedDeps*2) {
+	for _, m := range perlBuildDepRE.FindAllStringSubmatch(content, -1) {
 		if len(m) >= 2 {
 			k := m[1]
 			if strings.Contains(k, "::") {
-				summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seen, k, maxExtractedDeps)
+				summary.KeyDeps = appendUnique(summary.KeyDeps, seen, k)
 			}
 		}
 	}
@@ -2006,13 +2181,13 @@ func parseTerraformManifestSummary(relPath, content string) ManifestSummary {
 		summary.Runtime = sanitizeFact("terraform " + strings.TrimSpace(m[1]))
 	}
 	seen := make(map[string]bool)
-	for _, m := range tfProviderSrcRE.FindAllStringSubmatch(content, maxExtractedDeps*2) {
+	for _, m := range tfProviderSrcRE.FindAllStringSubmatch(content, -1) {
 		if len(m) >= 3 {
 			dep := m[1]
 			if dep == "" {
 				dep = m[2]
 			}
-			summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seen, dep, maxExtractedDeps)
+			summary.KeyDeps = appendUnique(summary.KeyDeps, seen, dep)
 		}
 	}
 	return summary
@@ -2102,7 +2277,7 @@ func parseLuaRockspecSummary(relPath, content string) ManifestSummary {
 							summary.Runtime = sanitizeFact("lua " + strings.TrimSpace(m[2]))
 						}
 					} else {
-						summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seen, m[1], maxExtractedDeps)
+						summary.KeyDeps = appendUnique(summary.KeyDeps, seen, m[1])
 					}
 				}
 			}
@@ -2248,7 +2423,7 @@ func parsePowerShellPSD1Summary(relPath, content string) ManifestSummary {
 	seen := make(map[string]bool)
 	addMod := func(name string) {
 		if isValidPSD1ModuleName(name) {
-			summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seen, name, maxExtractedDeps)
+			summary.KeyDeps = appendUnique(summary.KeyDeps, seen, name)
 		}
 	}
 
@@ -2361,9 +2536,9 @@ func parseCMakeSummary(relPath, content string) ManifestSummary {
 		summary.Runtime = sanitizeFact("cmake " + m[1])
 	}
 	seenDeps := make(map[string]bool)
-	for _, m := range cmakeFindPkgRE.FindAllStringSubmatch(content, maxExtractedDeps*2) {
+	for _, m := range cmakeFindPkgRE.FindAllStringSubmatch(content, -1) {
 		if len(m) == 2 {
-			summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, m[1], maxExtractedDeps)
+			summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, m[1])
 		}
 	}
 	return summary
@@ -2380,7 +2555,7 @@ func parseMakefileSummary(relPath, content string) ManifestSummary {
 			continue
 		}
 		if m := makefileTargetRE.FindStringSubmatch(line); len(m) == 2 {
-			summary.Scripts = appendCappedUnique(summary.Scripts, seen, m[1], maxExtractedScripts)
+			summary.Scripts = appendUnique(summary.Scripts, seen, m[1])
 		}
 	}
 	return summary
@@ -2394,20 +2569,25 @@ func parseDockerfileSummary(relPath, content string) ManifestSummary {
 	seen := make(map[string]bool)
 	for _, line := range strings.Split(content, "\n") {
 		if m := dockerfileFromRE.FindStringSubmatch(line); len(m) == 2 {
-			summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seen, m[1], maxExtractedDeps)
+			summary.KeyDeps = appendUnique(summary.KeyDeps, seen, m[1])
 		}
 	}
 	return summary
 }
 
 func parseDockerComposeSummary(relPath, content string) ManifestSummary {
+	s, _ := extractDockerCompose(relPath, content)
+	return capManifestSummary(s)
+}
+
+func extractDockerCompose(relPath, content string) (ManifestSummary, bool) {
 	summary := ManifestSummary{
 		Path:      relPath,
 		Ecosystem: "Docker Compose",
 	}
 	root := parseYAMLMappingRoot(content)
 	if root == nil {
-		return summary
+		return summary, true
 	}
 	seen := make(map[string]bool)
 	for i := 0; i+1 < len(root.Content); i += 2 {
@@ -2419,13 +2599,13 @@ func parseDockerComposeSummary(relPath, content string) ManifestSummary {
 		if valNode.Kind != yaml.MappingNode {
 			continue
 		}
-		for j := 0; j+1 < len(valNode.Content) && len(summary.Scripts) < maxExtractedScripts; j += 2 {
+		for j := 0; j+1 < len(valNode.Content); j += 2 {
 			if svcName, ok := yamlScalarValue(valNode.Content[j]); ok {
-				summary.Scripts = appendCappedUnique(summary.Scripts, seen, "service:"+svcName, maxExtractedScripts)
+				summary.Scripts = appendUnique(summary.Scripts, seen, "service:"+svcName)
 			}
 		}
 	}
-	return summary
+	return summary, false
 }
 
 func parseDotNetProjSummary(relPath, content, lang string) ManifestSummary {
@@ -2438,15 +2618,15 @@ func parseDotNetProjSummary(relPath, content, lang string) ManifestSummary {
 		summary.Runtime = sanitizeFact(m[1])
 	}
 	seenDeps := make(map[string]bool)
-	for _, m := range csprojPkgRefRE.FindAllStringSubmatch(content, maxExtractedDeps*2) {
+	for _, m := range csprojPkgRefRE.FindAllStringSubmatch(content, -1) {
 		if len(m) == 2 {
-			summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seenDeps, m[1], maxExtractedDeps)
+			summary.KeyDeps = appendUnique(summary.KeyDeps, seenDeps, m[1])
 		}
 	}
 	return summary
 }
 
-func parseUProjectSummary(relPath, content string) ManifestSummary {
+func extractUProject(relPath, content string) (ManifestSummary, bool) {
 	summary := ManifestSummary{
 		Path:      relPath,
 		Ecosystem: "Unreal Engine",
@@ -2460,7 +2640,7 @@ func parseUProjectSummary(relPath, content string) ManifestSummary {
 		} `json:"Plugins"`
 	}
 	if err := json.Unmarshal([]byte(content), &up); err != nil {
-		return summary
+		return summary, true
 	}
 	if strings.TrimSpace(up.EngineAssociation) != "" {
 		summary.Runtime = sanitizeFact("unreal " + up.EngineAssociation)
@@ -2468,10 +2648,10 @@ func parseUProjectSummary(relPath, content string) ManifestSummary {
 	seen := make(map[string]bool)
 	for _, p := range up.Plugins {
 		if p.Enabled {
-			summary.KeyDeps = appendCappedUnique(summary.KeyDeps, seen, p.Name, maxExtractedDeps)
+			summary.KeyDeps = appendUnique(summary.KeyDeps, seen, p.Name)
 		}
 	}
-	return summary
+	return summary, false
 }
 
 func markdownCodeSpanList(items []string) string {

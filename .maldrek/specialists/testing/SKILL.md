@@ -6,7 +6,7 @@ domain: testing
 recommended_model_tier: standard
 recommended_effort: medium
 maldrek_version: "3.0.2"
-stack_manifest_hash: "b48c716fb886007e5c71e661b3fd9b763b6d1f1ef8db45feb18913fa942b9eaf"
+stack_manifest_hash: "da7a918c6600845ac742f367eed8dea73eba30bf9bc9e93c8c0d821c2bbfb1af"
 rules_hash: "c2800e6eba99cadf5c418ebbfef3271701291b1ea72aecb06ba56c1385ca71bb"
 generated_at: "2027-01-02T00:40:00Z"
 ---
