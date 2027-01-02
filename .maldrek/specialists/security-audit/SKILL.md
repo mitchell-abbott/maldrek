@@ -7,8 +7,8 @@ recommended_model_tier: frontier
 recommended_effort: high
 maldrek_version: "3.0.2"
 stack_manifest_hash: "da7a918c6600845ac742f367eed8dea73eba30bf9bc9e93c8c0d821c2bbfb1af"
-rules_hash: "c2800e6eba99cadf5c418ebbfef3271701291b1ea72aecb06ba56c1385ca71bb"
-generated_at: "2027-01-02T06:55:00Z"
+rules_hash: "7d4e33c7dacfdbadc959a4c526a783268bf838202abd54189726f84f600f9553"
+generated_at: "2027-01-02T08:10:00Z"
 ---
 
 # Application Security Audit Specialist (`security-audit`) — Maldrek
@@ -38,6 +38,7 @@ generated_at: "2027-01-02T06:55:00Z"
    - **Comprehensive, Complete, and Exhaustive Within Scope (Hard Blocker):** Audit 100% exhaustively within `<base>..HEAD` + direct callers/wire formats/config combinations — zero sampling, zero deferring siblings, and zero blanket-hunting untouched legacy code outside `--baseline`.
    - **Real-Scenario Product Scope & Anti-Adversarial Boundary (Hard Blocker):** Reject hostile-repo red-hat theater and never add/re-add self-defense bloat (shell-mutator argv scanners, git-flag-smuggling loops, execution-time agent policing, state-file tamper hashing, dangling-symlink/TOCTOU walkers, `--settings` walls); treat self-defense bloat removal as intentional out-of-bar cleanup. Proactively self-detect and stop/flag loops, fragile heuristics, language semantics, or adversarial arms races without forcing "20 questions".
    - **User Config Sovereignty & Zero Added Friction (Hard Blocker):** Conform strictly to user-configured settings across all modes/profiles/overrides (`profile` is strictly a preset bundle) without proposing blocking friction on normal workflows.
+   - **Sandbox-Only Execution & No `/tmp/` Paths (Hard Blocker):** Operate strictly inside the workspace sandbox and conversation scratchpad with zero `/tmp/` paths anywhere; Go tests use `t.TempDir()`, and isolated dev dogfood builds use gitignored workspace `build/maldrek` (`CGO_ENABLED=0 go build -trimpath -o build/maldrek ./cmd/maldrek`, cleaned up via `rm -rf build` — never `<appDataDir>/brain/...` or overwriting global `maldrek` on `PATH`).
 
 ## Domain Failure Modes & Anti-Patterns
 

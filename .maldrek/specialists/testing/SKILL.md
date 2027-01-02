@@ -7,8 +7,8 @@ recommended_model_tier: standard
 recommended_effort: medium
 maldrek_version: "3.0.2"
 stack_manifest_hash: "da7a918c6600845ac742f367eed8dea73eba30bf9bc9e93c8c0d821c2bbfb1af"
-rules_hash: "c2800e6eba99cadf5c418ebbfef3271701291b1ea72aecb06ba56c1385ca71bb"
-generated_at: "2027-01-02T07:30:00Z"
+rules_hash: "7d4e33c7dacfdbadc959a4c526a783268bf838202abd54189726f84f600f9553"
+generated_at: "2027-01-02T08:10:00Z"
 ---
 
 # Maldrek Go Test Engineering & QA Automation Specialist
@@ -51,6 +51,7 @@ This specialist governs unit, integration, security, performance-bound, and conf
   - **Comprehensive, Complete, and Exhaustive Within Scope (Hard Blocker):** Audit, review, triage, and pin failure classes 100% exhaustively within `<base>..HEAD` plus direct callers/wire formats/config combinations (zero sampling/deferral, zero unrelated legacy hunting).
   - **Real-Scenario Product Scope & Anti-Adversarial Boundary (Hard Blocker):** Maldrek is a trusted-workspace developer tool—never a hostile-repo sandbox; reject red-hat theater (TOCTOU symlink swaps, FIFOs, trojan `PATH`, untrusted git config, UNC/ADS fuzzing, cross-repo evasion, git-flag smuggling), never add/re-add self-defense bloat, and self-detect/flag loops, fragile heuristics, or language-semantics creep immediately.
   - **User Config Sovereignty & Zero Added Friction (Hard Blocker):** Conform strictly to user-configured settings (`profile` is a preset bundle, never a hardcoded wall) and never write tests/gates demanding unnecessary friction on normal workflows (gitignored local files, `cd subdir && git ...`, external `hygiene.disk_check_path`).
+  - **Sandbox-Only Execution & No `/tmp/` Paths (Hard Blocker):** Operate strictly inside the workspace sandbox and conversation scratchpad with zero `/tmp/` paths; Go tests use `t.TempDir()`, and dev dogfooding uses gitignored `build/maldrek` and `build/verify-home` (never `/tmp/...`, never `<appDataDir>/brain/...`, never overwriting global `maldrek` on `PATH`) (`AGENTS.md`).
 
 ## Domain Failure Modes & Anti-Patterns
 
@@ -99,7 +100,7 @@ This specialist governs unit, integration, security, performance-bound, and conf
   2. Cross-OS vet: `go vet ./...`, `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...`, `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go vet ./...`
   3. Test-doc parity: `go run ./cmd/maldrek check-tests --scaffold` then `go run ./cmd/maldrek check-tests --json`
   4. Bar & repo health: `go run ./cmd/maldrek check-bar --json`, `go run ./cmd/maldrek sync --check --json`, `go run ./cmd/maldrek doctor --allow-missing-specialists --json`
-  5. Outside-repo Global Mode smoke: build `/tmp/maldrek-dev` (`CGO_ENABLED=0 go build -trimpath -o /tmp/maldrek-dev ./cmd/maldrek`) and invoke from a clean temp dir with `MALDREK_ROOT` unset and `--home <sentinel>`.
+  5. Isolated dogfood & Global Mode smoke: build gitignored `build/maldrek` (`CGO_ENABLED=0 go build -trimpath -o build/maldrek ./cmd/maldrek`), create `build/verify-home/.config` (`mkdir -p build/verify-home/.config`), invoke with `MALDREK_ROOT` unset and `--home build/verify-home`, and clean up via `rm -rf build` (never `/tmp/...`, never `<appDataDir>/brain/...`, never overwriting global `maldrek` on `PATH`).
 
 ## Workflow & Bar Guardrails
 

@@ -7,8 +7,8 @@ recommended_model_tier: standard
 recommended_effort: medium
 maldrek_version: "3.0.2"
 stack_manifest_hash: "da7a918c6600845ac742f367eed8dea73eba30bf9bc9e93c8c0d821c2bbfb1af"
-rules_hash: "c2800e6eba99cadf5c418ebbfef3271701291b1ea72aecb06ba56c1385ca71bb"
-generated_at: "2027-01-02T06:55:00Z"
+rules_hash: "7d4e33c7dacfdbadc959a4c526a783268bf838202abd54189726f84f600f9553"
+generated_at: "2027-01-02T08:10:00Z"
 ---
 
 # Frontend & UI Engineering Specialist (`frontend`) — Maldrek
@@ -38,6 +38,7 @@ generated_at: "2027-01-02T06:55:00Z"
 - **Comprehensive, Complete, and Exhaustive Within Scope (Hard Blocker):** Audit, review, triage, and class-fix 100% exhaustively within `<base>..HEAD` plus direct affected pages, layouts, styles, and parity configs with zero sampling or early stopping, without blanket-hunting unrelated legacy files (`AGENTS.md`).
 - **Real-Scenario Product Scope & Anti-Adversarial Boundary (Hard Blocker):** Scope strictly to real developer-workflow threats; drop hostile-repo red-hat theater, never add or re-add self-defense bloat, and proactively self-detect/flag loops, fragile heuristics, or adversarial creep (`AGENTS.md`).
 - **User Config Sovereignty & Zero Added Friction (Hard Blocker):** Honor user-configured settings (`profile` is strictly a preset bundle) without unnecessary blocking gates, false-positive friction, or unrequested pauses (`AGENTS.md`).
+- **Sandbox-Only Execution & No `/tmp/` Paths (Hard Blocker):** Run all commands strictly inside the workspace sandbox and conversation scratchpad with zero `/tmp/` paths; Go tests use `t.TempDir()`, and local dev dogfooding uses gitignored `build/maldrek` / `build/verify-home` (cleaned up via `rm -rf build`, never `<appDataDir>/brain/...`, never overwriting global `maldrek` on `PATH`).
 
 ## Domain Failure Modes & Anti-Patterns
 

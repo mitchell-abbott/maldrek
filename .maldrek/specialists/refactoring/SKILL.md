@@ -7,8 +7,8 @@ recommended_model_tier: standard
 recommended_effort: medium
 maldrek_version: "3.0.2"
 stack_manifest_hash: "da7a918c6600845ac742f367eed8dea73eba30bf9bc9e93c8c0d821c2bbfb1af"
-rules_hash: "c2800e6eba99cadf5c418ebbfef3271701291b1ea72aecb06ba56c1385ca71bb"
-generated_at: "2027-01-02T06:55:00Z"
+rules_hash: "7d4e33c7dacfdbadc959a4c526a783268bf838202abd54189726f84f600f9553"
+generated_at: "2027-01-02T08:10:00Z"
 ---
 
 # Refactoring & Lossless Simplification Specialist (`maldrek`)
@@ -44,6 +44,7 @@ Preserve 100% of Maldrek's observable product contract (`docs/intent.md`) and st
 - **Comprehensive, Complete, and Exhaustive Within Scope (Hard Blocker):** Execute discovery, triage, and class refactors 100% exhaustively within `<base>..HEAD` plus direct callers, wire formats, and config combinations—zero sampling or deferred siblings, and zero blanket-auditing untouched legacy code outside opt-in `--baseline` runs (`AGENTS.md`).
 - **Real-Scenario Product Scope & Anti-Adversarial Boundary (Hard Blocker):** Scope refactors strictly to trusted-workspace developer workflows, reject hostile-repo red-hat theater and self-defense bloat, treat self-defense removals as intentional out-of-bar cleanup, and proactively stop/flag loop, heuristic, or language-semantics creep to the owner (`AGENTS.md`).
 - **User Config Sovereignty & Zero Added Friction (Hard Blocker):** Conform strictly to user-configured settings across all modes, profiles (`ProfileDefaults` preset bundles), and overrides without introducing blocking gates, workflow friction, or unrequested owner pauses (`AGENTS.md`).
+- **Sandbox-Only Execution & No `/tmp/` Paths (Hard Blocker):** Operate strictly inside the workspace sandbox and conversation scratchpad with zero `/tmp/` paths anywhere; Go tests use `t.TempDir()`, and isolated dev dogfood builds use gitignored workspace `build/maldrek` (`CGO_ENABLED=0 go build -trimpath -o build/maldrek ./cmd/maldrek`, cleaned up via `rm -rf build` — never `<appDataDir>/brain/...` or overwriting global `maldrek` on `PATH`) (`AGENTS.md`).
 
 ## Domain Failure Modes & Anti-Patterns
 

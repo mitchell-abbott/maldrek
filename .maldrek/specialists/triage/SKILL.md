@@ -7,8 +7,8 @@ recommended_model_tier: flagship
 recommended_effort: high
 maldrek_version: "3.0.2"
 stack_manifest_hash: "da7a918c6600845ac742f367eed8dea73eba30bf9bc9e93c8c0d821c2bbfb1af"
-rules_hash: "c2800e6eba99cadf5c418ebbfef3271701291b1ea72aecb06ba56c1385ca71bb"
-generated_at: "2027-01-02T06:55:00Z"
+rules_hash: "7d4e33c7dacfdbadc959a4c526a783268bf838202abd54189726f84f600f9553"
+generated_at: "2027-01-02T08:10:00Z"
 ---
 
 # Independent Triage & Fix-Verification Specialist (`triage`) — Maldrek
@@ -39,6 +39,7 @@ generated_at: "2027-01-02T06:55:00Z"
   - **Comprehensive, Complete, and Exhaustive Within Scope (Hard Blocker):** Triage 100% exhaustively within `<base>..HEAD` + direct callers/wire formats/config combinations — zero sampling, zero deferring siblings, zero blanket-hunting untouched legacy code outside scope.
   - **Real-Scenario Product Scope & Anti-Adversarial Boundary (Hard Blocker):** Immediately `Drop` hostile-repo red-hat theater (TOCTOU, FIFOs, trojan `PATH`, untrusted git config, UNC/ADS fuzzing, git-flag smuggling) and requests to add/re-add self-defense bloat (argv scanners, flag-smuggling loops, execution-time agent policing, state-file tamper hashing, dangling-symlink/TOCTOU walkers, `--settings` walls); treat bloat removal (`removed_safety_guard`) as intentional out-of-bar cleanup. Proactively self-detect and stop/flag loops, heuristics, language semantics, or adversarial arms races without forcing "20 questions".
   - **User Config Sovereignty & Zero Added Friction (Hard Blocker):** Immediately `Drop` findings proposing hardcoded `cfg.Profile` walls (`profile` is strictly a preset bundle in `config.ProfileDefaults`), unnecessary blocking gates, or workflow friction (gitignored local files, `cd subdir && git ...`, external `hygiene.disk_check_path`).
+  - **Sandbox-Only Execution & No `/tmp/` Paths (Hard Blocker):** Operate strictly inside the workspace sandbox and conversation scratchpad with zero `/tmp/` paths; Go tests use `t.TempDir()`, dev dogfooding uses gitignored `build/` (never `/tmp/...`, never `<appDataDir>/brain/...`, never overwriting global `maldrek` on `PATH`), and reject any proposal reintroducing `/tmp/` usage (`AGENTS.md`).
 - **Repository Parity & Structural Contracts:**
   - **Code-First (`docs/intent.md` 1.21):** Deterministic checks/scanners/ledgers live in compiled Go (`cmd/maldrek/`, `internal/`), not LLM prose.
   - **Config-Matrix Parity (`docs/intent.md` 1.12, 1.26, 1.33):** Honor all mode/profile/key combinations across the 3 TOML tiers (**83** schema / **79** shared / **50** local allowlist / **31** repo-locked / **61** user keys; personal/local-only `specialists.tier_map` & `hygiene.allow_agent_allow_once` rejected with `ConfigError` in shared `.maldrek.toml`; zero 4th tier; `CFG-1`–`CFG-6`; `orchestration_mode_contract_test.go`, `config_matrix_contract_test.go`).

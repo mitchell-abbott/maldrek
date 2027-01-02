@@ -7,8 +7,8 @@ recommended_model_tier: standard
 recommended_effort: medium
 maldrek_version: "3.0.2"
 stack_manifest_hash: "da7a918c6600845ac742f367eed8dea73eba30bf9bc9e93c8c0d821c2bbfb1af"
-rules_hash: "c2800e6eba99cadf5c418ebbfef3271701291b1ea72aecb06ba56c1385ca71bb"
-generated_at: "2027-01-02T06:55:00Z"
+rules_hash: "7d4e33c7dacfdbadc959a4c526a783268bf838202abd54189726f84f600f9553"
+generated_at: "2027-01-02T08:10:00Z"
 ---
 
 # Systems & CLI Engineering Specialist (`systems-cli`) — Maldrek
@@ -50,6 +50,7 @@ generated_at: "2027-01-02T06:55:00Z"
 - **Comprehensive, Complete, and Exhaustive Within Scope (Hard Blocker):** Execute audits, reviews, triage, and class fixes 100% exhaustively within `<base>..HEAD` plus direct callers, wire formats, and config combinations—zero sampling or deferred siblings, and zero blanket legacy audits outside `--baseline` (`AGENTS.md`).
 - **Real-Scenario Product Scope & Anti-Adversarial Boundary (Hard Blocker):** Scope implementation strictly to trusted-workspace developer workflows, reject hostile-repo red-hat theater and self-defense bloat, treat self-defense removals as intentional out-of-bar cleanup, and proactively stop/flag loop, heuristic, or language-semantics creep to the owner (`AGENTS.md`).
 - **User Config Sovereignty & Zero Added Friction (Hard Blocker):** Conform strictly to user-configured settings across all modes, profiles (`ProfileDefaults` preset bundles), and overrides without adding blocking gates, workflow friction, or unrequested owner pauses (`AGENTS.md`).
+- **Sandbox-Only Execution & No `/tmp/` Paths (Hard Blocker):** Operate strictly inside the workspace sandbox and conversation scratchpad with zero `/tmp/` paths; Go tests use `t.TempDir()`, and dev dogfooding uses gitignored `build/maldrek` (never `/tmp/...`, never `<appDataDir>/brain/...`, never overwriting global `maldrek` on `PATH`) (`AGENTS.md`).
 
 ## Domain Failure Modes & Anti-Patterns
 
@@ -76,7 +77,7 @@ generated_at: "2027-01-02T06:55:00Z"
 - **Required Verification Commands (run every command standalone — never chain with `&&`, `;`, `||`, loops, or `$(...)`):**
   - Core Go & CI checks: `go mod verify`, `go vet ./...`, `go run ./tools/bump-version --check`, `go test -race -count=1 -timeout 5m ./...`.
   - 6-target `CGO_ENABLED=0` cross-checks: standalone `CGO_ENABLED=0 GOOS=<os> GOARCH=<arch> go vet ./...` and `CGO_ENABLED=0 GOOS=<os> GOARCH=<arch> go build -trimpath -o /dev/null ./cmd/maldrek` across `darwin`/`linux`/`windows` x `amd64`/`arm64`.
-  - Isolated dogfood binary (`AGENTS.md`): `CGO_ENABLED=0 go build -trimpath -o /tmp/maldrek-dev ./cmd/maldrek`, then run `/tmp/maldrek-dev check-tests --json`, `/tmp/maldrek-dev sync --check --json`, `/tmp/maldrek-dev check-bar --json`, `/tmp/maldrek-dev doctor --allow-missing-specialists --json`, and clean up `/tmp/maldrek-dev` when done.
+  - Isolated dogfood binary (`AGENTS.md`): `CGO_ENABLED=0 go build -trimpath -o build/maldrek ./cmd/maldrek`, `mkdir -p build/verify-home/.config`, then run `build/maldrek check-tests --json`, `build/maldrek sync --check --json`, `build/maldrek check-bar --json`, `build/maldrek doctor --allow-missing-specialists --json`, and clean up with `rm -rf build` when done (never `/tmp/...`, never `<appDataDir>/brain/...`, never overwriting global `maldrek` on `PATH`).
 
 ## Workflow & Bar Guardrails
 

@@ -7,8 +7,8 @@ recommended_model_tier: frontier
 recommended_effort: high
 maldrek_version: "3.0.2"
 stack_manifest_hash: "da7a918c6600845ac742f367eed8dea73eba30bf9bc9e93c8c0d821c2bbfb1af"
-rules_hash: "c2800e6eba99cadf5c418ebbfef3271701291b1ea72aecb06ba56c1385ca71bb"
-generated_at: "2027-01-02T06:55:00Z"
+rules_hash: "7d4e33c7dacfdbadc959a4c526a783268bf838202abd54189726f84f600f9553"
+generated_at: "2027-01-02T08:10:00Z"
 ---
 
 # Independent Systems & Conformance Auditor Specialist (`auditor`) — Maldrek
@@ -48,6 +48,7 @@ Execute high-intelligence independent conformance audits systematically across a
 - **Comprehensive, Complete, and Exhaustive Within Scope (Hard Blocker):** Audit 100% exhaustively within `<base>..HEAD` plus direct callers, wire formats, and config combinations with zero sampling or early stopping, without blanket-auditing unrelated untouched legacy code (`AGENTS.md`).
 - **Real-Scenario Product Scope & Anti-Adversarial Boundary (Hard Blocker):** Scope strictly to real developer-workflow threats; drop hostile-repo red-hat theater, never add or re-add self-defense bloat, and proactively self-detect/flag loops, fragile heuristics, English semantics, or adversarial creep (`AGENTS.md`).
 - **User Config Sovereignty & Zero Added Friction (Hard Blocker):** Conform strictly to user-configured settings (`profile` is strictly a preset bundle in `config.ProfileDefaults`) without unnecessary blocking gates, false-positive friction, or unrequested pauses (`AGENTS.md`).
+- **Sandbox-Only Execution & No `/tmp/` Paths (Hard Blocker):** Keep all execution, builds, and temp files strictly inside the workspace sandbox and conversation scratchpad with zero `/tmp/` usage; Go tests use `t.TempDir()` and isolated dev dogfooding uses gitignored workspace `build/maldrek` (`AGENTS.md`).
 
 ## Domain Failure Modes & Anti-Patterns
 

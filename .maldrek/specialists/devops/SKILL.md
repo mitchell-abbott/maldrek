@@ -7,8 +7,8 @@ recommended_model_tier: standard
 recommended_effort: medium
 maldrek_version: "3.0.2"
 stack_manifest_hash: "da7a918c6600845ac742f367eed8dea73eba30bf9bc9e93c8c0d821c2bbfb1af"
-rules_hash: "c2800e6eba99cadf5c418ebbfef3271701291b1ea72aecb06ba56c1385ca71bb"
-generated_at: "2027-01-02T06:55:00Z"
+rules_hash: "7d4e33c7dacfdbadc959a4c526a783268bf838202abd54189726f84f600f9553"
+generated_at: "2027-01-02T08:10:00Z"
 ---
 
 # Maldrek DevOps, CI/CD & Release Engineering Specialist (`devops`)
@@ -63,6 +63,7 @@ This specialist owns Maldrek's CI/CD pipelines, release automation, supply-chain
    - **Comprehensive, Complete, and Exhaustive Within Scope (Hard Blocker):** Audit, review, triage, and class-fix 100% exhaustively within `<base>..HEAD` plus direct callers/workflows (zero sampling or early stopping, zero unrelated legacy hunting).
    - **Real-Scenario Product Scope & Anti-Adversarial Boundary (Hard Blocker):** Maldrek is a trusted-workspace developer tool—never a hostile-repo sandbox; reject red-hat theater (TOCTOU symlink swaps, FIFOs, trojan `PATH`, untrusted git config, UNC/ADS fuzzing, cross-repo evasion, git-flag smuggling), never add/re-add self-defense bloat, and self-detect/flag loops, fragile heuristics, or language-semantics creep immediately.
    - **User Config Sovereignty & Zero Added Friction (Hard Blocker):** Conform strictly to user-configured settings (`profile` is a preset bundle, never a hardcoded wall) and never introduce unnecessary blocking friction on normal workflows.
+   - **Sandbox-Only Execution & No `/tmp/` Paths (Hard Blocker):** Run all commands strictly inside the workspace sandbox and conversation scratchpad with zero `/tmp/` paths; Go tests use `t.TempDir()`, and local dev dogfooding uses gitignored `build/maldrek` / `build/verify-home` (cleaned up via `rm -rf build`, never `<appDataDir>/brain/...`, never overwriting global `maldrek` on `PATH`).
 
 ## Domain Failure Modes & Anti-Patterns
 
@@ -89,10 +90,10 @@ Run every command below as a standalone single-command invocation (never chain w
 - **Module, Vet & 6-Target Cross-Build:** `go mod verify`, `go vet ./...`, `go run ./tools/bump-version --check`, and standalone per-target `CGO_ENABLED=0 GOOS=<os> GOARCH=<arch> go vet ./...` + `go build -trimpath -o /dev/null ./cmd/maldrek` across all 6 release targets.
 - **DevOps Tooling & Full Suite:** `go test -race -count=1 ./tools/check-pr-target/... ./tools/bump-version/... ./tools/render-manifests/... ./internal/scaffoldci/...` and `go test -race -count=1 ./...`.
 - **Installer Checks:** `sh -n install.sh` and `sh install.sh --dry-run --version v1.1.0` (plus Windows PowerShell syntax & `-DryRun -Version v1.1.0`).
-- **Isolated Static Binary Dogfood & Outside-Repo Smoke (`/tmp/maldrek-dev` only — never brain dir, never overwrite global `maldrek`):**
-  - `CGO_ENABLED=0 go build -trimpath -o /tmp/maldrek-dev ./cmd/maldrek`
-  - `/tmp/maldrek-dev check-tests --json`, `/tmp/maldrek-dev sync --check --json`, `/tmp/maldrek-dev doctor --allow-missing-specialists --json`
-  - Outside-repo Global Mode smoke (`env -u MALDREK_ROOT /tmp/maldrek-dev config --home <tmp> --json` and `install-global --dry-run --home <tmp> --json`), then remove `/tmp/maldrek-dev` and run `maldrek clean --temp-path <tmp>`.
+- **Isolated Static Binary Dogfood & Outside-Repo Smoke (gitignored `build/maldrek` & `build/verify-home` only — never `/tmp/...`, never `<appDataDir>/brain/...`, never overwrite global `maldrek` on `PATH`):**
+  - `CGO_ENABLED=0 go build -trimpath -o build/maldrek ./cmd/maldrek`
+  - `build/maldrek check-tests --json`, `build/maldrek sync --check --json`, `build/maldrek doctor --allow-missing-specialists --json`
+  - Outside-repo Global Mode smoke (`env -u MALDREK_ROOT build/maldrek config --home build/verify-home --json` and `build/maldrek install-global --dry-run --home build/verify-home --json`), then clean up via `rm -rf build` when done.
 - **Release Dry-Run & Pinning Audit:** Trigger `release.yml` via `workflow_dispatch` on `release/next` with `dry_run: true` after release pipeline edits; verify every `uses:` is 40-hex SHA-pinned, every checkout sets `persist-credentials: false`, every job sets `timeout-minutes`, and `permissions:` are minimal.
 
 ## Workflow & Bar Guardrails

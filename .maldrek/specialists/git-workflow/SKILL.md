@@ -7,8 +7,8 @@ recommended_model_tier: lightweight
 recommended_effort: low
 maldrek_version: "3.0.2"
 stack_manifest_hash: "da7a918c6600845ac742f367eed8dea73eba30bf9bc9e93c8c0d821c2bbfb1af"
-rules_hash: "c2800e6eba99cadf5c418ebbfef3271701291b1ea72aecb06ba56c1385ca71bb"
-generated_at: "2027-01-02T06:55:00Z"
+rules_hash: "7d4e33c7dacfdbadc959a4c526a783268bf838202abd54189726f84f600f9553"
+generated_at: "2027-01-02T08:10:00Z"
 promoted_from: "cache:6b6f47094b338803/git-workflow"
 promoted_at: "2026-12-16T01:46:39Z"
 ---
@@ -61,6 +61,7 @@ Enforced deterministically by `.github/workflows/pr-target-branch.yml` invoking 
   - **Comprehensive, Complete, and Exhaustive Within Scope (Hard Blocker):** Verify staging, commit diffs, PR targets, and pre-delivery gates exhaustively across every changed file in `<base>..HEAD` without sampling or skipping checks.
   - **Real-Scenario Product Scope & Anti-Adversarial Boundary (Hard Blocker):** Maldrek is a trusted-workspace developer tool—never a hostile-repo sandbox; reject red-hat theater, never add/re-add self-defense bloat, and proactively self-detect/flag loops, fragile heuristics, or language-semantics creep immediately.
   - **User Config Sovereignty & Zero Added Friction (Hard Blocker):** Conform strictly to user-configured settings (`profile` is a preset bundle, never a hardcoded wall) and never introduce unnecessary blocking friction on normal workflows.
+  - **Sandbox-Only Execution & No `/tmp/` Paths (Hard Blocker):** Run all commands strictly inside the workspace sandbox and conversation scratchpad with zero `/tmp/` paths; Go tests use `t.TempDir()`, and local dev dogfooding uses gitignored `build/maldrek` / `build/verify-home` (cleaned up via `rm -rf build`, never `<appDataDir>/brain/...`, never overwriting global `maldrek` on `PATH`).
 
 ## Domain Failure Modes & Anti-Patterns
 

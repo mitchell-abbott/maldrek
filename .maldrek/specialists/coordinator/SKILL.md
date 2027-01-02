@@ -7,8 +7,8 @@ recommended_model_tier: standard
 recommended_effort: medium
 maldrek_version: "3.0.2"
 stack_manifest_hash: "da7a918c6600845ac742f367eed8dea73eba30bf9bc9e93c8c0d821c2bbfb1af"
-rules_hash: "c2800e6eba99cadf5c418ebbfef3271701291b1ea72aecb06ba56c1385ca71bb"
-generated_at: "2027-01-02T06:55:00Z"
+rules_hash: "7d4e33c7dacfdbadc959a4c526a783268bf838202abd54189726f84f600f9553"
+generated_at: "2027-01-02T08:10:00Z"
 ---
 
 # Orchestration Coordinator Specialist (`coordinator`) — Maldrek
@@ -37,6 +37,7 @@ generated_at: "2027-01-02T06:55:00Z"
   - **Comprehensive, Complete, and Exhaustive Within Scope (Hard Blocker):** Ensure every audit/review/triage pass is 100% exhaustive within `<base>..HEAD` + direct callers/wire formats/config combinations (zero sampling or early stopping), never blanket-auditing untouched legacy code outside `--baseline`.
   - **Real-Scenario Product Scope & Anti-Adversarial Boundary (Hard Blocker):** Reject/drop hostile-repo red-hat theater and never add/re-add self-defense bloat (argv scanners, flag-smuggling loops, execution-time agent policing, state-file tamper hashing, dangling-symlink/TOCTOU walkers, `--settings` walls); treat bloat removal as out-of-bar cleanup. Proactively self-detect and immediately stop/flag loops, heuristics, language semantics, or adversarial arms races without forcing "20 questions".
   - **User Config Sovereignty & Zero Added Friction (Hard Blocker):** Honor user-configured settings across all modes/profiles/overrides (`profile` is strictly a preset bundle) with zero unnecessary blocking gates or workflow friction.
+  - **Sandbox-Only Execution & No `/tmp/` Paths (Hard Blocker):** Keep all execution, builds, and temp files strictly inside the workspace sandbox and conversation scratchpad with zero `/tmp/` usage; Go tests use `t.TempDir()` and isolated dev dogfooding uses gitignored workspace `build/maldrek`.
 
 ## Domain Failure Modes & Anti-Patterns
 
@@ -50,10 +51,10 @@ generated_at: "2027-01-02T06:55:00Z"
 
 ## Security & Performance Pitfalls
 
-- **Mandatory Self-Dogfooding Rule (`AGENTS.md`):** Build and test Go/CLI/hook edits strictly via isolated `/tmp/maldrek-dev` (`CGO_ENABLED=0 go build -trimpath -o /tmp/maldrek-dev ./cmd/maldrek`, using `--home`/temp repos) and clean `/tmp/maldrek-dev` when done. **NEVER** place dev binaries under `<appDataDir>/brain/...` (subagent sandbox), **NEVER** overwrite global `maldrek` on `PATH` or global plugins/hooks from an unreleased branch (`sync_drift`), **NEVER** open a PR before end-to-end `/tmp/maldrek-dev` dogfooding (`verifier` + `release-manager`), and **NEVER** take Coordinator shortcuts (no parallel coders before spec save; no Lead `v1 -> v2` spec edits).
+- **Mandatory Self-Dogfooding Rule (`AGENTS.md`):** Build and test Go/CLI/hook edits strictly via gitignored workspace `build/maldrek` (`CGO_ENABLED=0 go build -trimpath -o build/maldrek ./cmd/maldrek`, using `--home`/temp repos) and clean up via `rm -rf build` when done. **NEVER** use `/tmp/...` paths, **NEVER** place dev binaries under `<appDataDir>/brain/...` (subagent sandbox), **NEVER** overwrite global `maldrek` on `PATH` or global plugins/hooks from an unreleased branch (`sync_drift`), **NEVER** open a PR before end-to-end `build/maldrek` dogfooding (`verifier` + `release-manager`), and **NEVER** take Coordinator shortcuts (no parallel coders before spec save; no Lead `v1 -> v2` spec edits).
 - **Physical Hook Enforcement (`maldrek hooks guard`):** Respect config-driven `PreToolUse` gates (`lead_delegation_mode` with pure-FS gitignored exemption, `require_specialist_skills`, `invalid_specialist_skill`, `subagent_authority_enforcement`, `subagent_write_authority`, `require_explicit_model`, `model_floor_enforcement`, `architect_provenance`, `allow_agent_allow_once`, repo-locked `config_anti_tamper`, `protected_files_mode` with branch-scoped `<stateDir>/protected/<branchKey>.json` approval) and unconditional rails (`force_push`, `.git/`, `--no-verify`/`-n`/`core.hooksPath`, `active_freeze`, `secret_scan`, `default_branch`, `shell_parse_limit`). Rare owner-approved `strict` overrides use `maldrek hooks allow-once --repo <repo-path> --action <lead-edit|git-mutate|protected-file|model-inherit|architect-spec|workflow-override|all> --reason "<reason>"`.
 - **Read-Only Reviewer Isolation & Secret Redaction:** Pass `maldrek sweep-prep --out <scratchpad>` (diff/stat, redacted snippets, upfront greps) + `"Do not attempt to read .git/; the complete frozen diff is provided below."` to shell-less reviewers (`code-review`, `security-audit`, `performance-audit`, `triage`, `refactoring`, `release-manager`); keep `verifier` repo-read-only shell; never edit repo files or `.maldrek/specialists/` during freezes.
-- **4-Tier Specialist Integrity, Batching & Hygiene:** Resolve strictly: validated repo > installed global (`>= 5.0`) > validated external cache > tailor (`tailor-brief` -> `specialist-author` -> `skills validate`). Pause on `invalid_repo_skill` or `tailor_missing = "prompt"`; enforce live `ResolveEffectiveDomainFloor` minimums. Batch concurrent read-only review passes on one frozen bundle; verify `hygiene.min_free_disk_gb` (`5.0` GB) at `hygiene.disk_check_path`, isolate test temps under `--basetemp <scratchpad>/tmp`, and clean temps.
+- **4-Tier Specialist Integrity, Batching & Hygiene:** Resolve strictly: validated repo > installed global (`>= 5.0`) > validated external cache > tailor (`tailor-brief` -> `specialist-author` -> `skills validate`). Pause on `invalid_repo_skill` or `tailor_missing = "prompt"`; enforce live `ResolveEffectiveDomainFloor` minimums. Batch concurrent read-only review passes on one frozen bundle; verify `hygiene.min_free_disk_gb` (`5.0` GB) at `hygiene.disk_check_path`, isolate test temps under `--basetemp <scratchpad>/basetemp`, and clean temps.
 
 ## Testing & Verification Idioms
 

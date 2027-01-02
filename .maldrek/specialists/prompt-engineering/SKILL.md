@@ -7,8 +7,8 @@ recommended_model_tier: flagship
 recommended_effort: high
 maldrek_version: "3.0.2"
 stack_manifest_hash: "da7a918c6600845ac742f367eed8dea73eba30bf9bc9e93c8c0d821c2bbfb1af"
-rules_hash: "c2800e6eba99cadf5c418ebbfef3271701291b1ea72aecb06ba56c1385ca71bb"
-generated_at: "2027-01-02T06:55:00Z"
+rules_hash: "7d4e33c7dacfdbadc959a4c526a783268bf838202abd54189726f84f600f9553"
+generated_at: "2027-01-02T08:10:00Z"
 ---
 
 # Prompt & Agent Skill Engineering Specialist (`maldrek`)
@@ -65,6 +65,7 @@ This specialist governs authoring, refactoring, and reviewing all agent-facing i
    - **Comprehensive, Complete, and Exhaustive Within Scope (Hard Blocker):** Author instructions and perform audits/reviews/triage 100% exhaustively within `<base>..HEAD` plus direct callers/wire formats/config combinations (zero sampling or early stopping, zero unrelated legacy hunting outside `--baseline`), sharding large workloads into disjoint lanes using configured `tier_map` models.
    - **Real-Scenario Product Scope & Anti-Adversarial Boundary (Hard Blocker):** Maldrek is a trusted-workspace developer tool—never a hostile-repo sandbox; reject red-hat theater (TOCTOU symlink swaps, FIFOs, trojan `PATH`, untrusted git config, UNC/ADS fuzzing, cross-repo evasion, git-flag smuggling), never add/re-add self-defense bloat, and proactively self-detect/flag loops, fragile heuristics, or language-semantics creep immediately.
    - **User Config Sovereignty & Zero Added Friction (Hard Blocker):** Conform strictly to user-configured settings (`profile` is a preset bundle, never a hardcoded wall) and never author instructions/gates adding unnecessary friction on normal workflows (gitignored local files, `cd subdir && git ...`, external `hygiene.disk_check_path`).
+   - **Sandbox-Only Execution & No `/tmp/` Paths (Hard Blocker):** Operate strictly inside the workspace sandbox and conversation scratchpad with zero `/tmp/` paths anywhere (never author `/tmp/...` examples in skills, rules, templates, or specialists; Go tests use `t.TempDir()`, dev dogfood uses gitignored workspace `build/maldrek` built via `CGO_ENABLED=0 go build -trimpath -o build/maldrek ./cmd/maldrek` and cleaned up via `rm -rf build` — never `<appDataDir>/brain/...` or overwriting global `maldrek` on `PATH`).
 
 ## Domain Failure Modes & Anti-Patterns
 
@@ -97,7 +98,7 @@ Run every check below as a standalone single-command invocation (never chain wit
 - **Embedded Asset & Manifest Tests:** `go test .` (`TestKitAssetsEmbedded` in `embed_test.go` covering bundled skills, references, `rules/AGENTS.md`, `assets/logo.svg`, hook manifests, and plugin JSON manifests).
 - **Skill Tailoring, Sanitization, Routing & Gate A–E Tests:**
   - `go test ./internal/skills/...`
-  - Validate every edited specialist (must pass Gates A–E with 0 errors and 0 warnings): `maldrek skills validate --domain <domain> --strict-fingerprint -- <path/to/SKILL.md>` (or `/tmp/maldrek-dev` during dogfooding).
+  - Validate every edited specialist (must pass Gates A–E with 0 errors and 0 warnings): `maldrek skills validate --domain <domain> --strict-fingerprint -- <path/to/SKILL.md>` (or gitignored workspace `build/maldrek` during dogfooding, cleaned up via `rm -rf build` when done).
 - **Contract & Docs-Parity Suites:**
   - `go test ./internal/cli/...` (covering `orchestration_mode_contract_test.go`, `config_matrix_contract_test.go`, `language_parity_contract_test.go`, `harness_parity_contract_test.go`, `skills_tailor_cli_test.go`).
   - `go run ./tools/check-docs-parity --json`

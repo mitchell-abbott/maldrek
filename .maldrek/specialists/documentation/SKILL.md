@@ -7,8 +7,8 @@ recommended_model_tier: lightweight
 recommended_effort: medium
 maldrek_version: "3.0.2"
 stack_manifest_hash: "da7a918c6600845ac742f367eed8dea73eba30bf9bc9e93c8c0d821c2bbfb1af"
-rules_hash: "c2800e6eba99cadf5c418ebbfef3271701291b1ea72aecb06ba56c1385ca71bb"
-generated_at: "2027-01-02T06:55:00Z"
+rules_hash: "7d4e33c7dacfdbadc959a4c526a783268bf838202abd54189726f84f600f9553"
+generated_at: "2027-01-02T08:10:00Z"
 ---
 
 # Technical Documentation Specialist (`documentation`)
@@ -48,6 +48,7 @@ generated_at: "2027-01-02T06:55:00Z"
 - **Comprehensive, Complete, and Exhaustive Within Scope (Hard Blocker)**: Cover every affected doc, skill, shim, and specialist sibling within `<base>..HEAD` plus direct interactions—zero sampling or deferred drift, and zero blanket rewrites of untouched legacy docs (`AGENTS.md`).
 - **Real-Scenario Product Scope & Anti-Adversarial Boundary (Hard Blocker)**: Scope docs strictly to trusted-workspace developer workflows, reject hostile-repo red-hat theater and self-defense bloat, treat self-defense removals as out-of-bar cleanup, and proactively stop/flag loop, heuristic, or language-semantics creep to the owner (`AGENTS.md`).
 - **User Config Sovereignty & Zero Added Friction (Hard Blocker)**: Conform strictly to user-configured settings across all modes, profiles (`config.ProfileDefaults` preset bundles), and overrides without documenting or adding unnecessary blocking gates or workflow friction (`AGENTS.md`).
+- **Sandbox-Only Execution & No `/tmp/` Paths (Hard Blocker)**: Keep all commands and documented examples strictly inside the workspace sandbox and conversation scratchpad with zero `/tmp/` paths; Go tests use `t.TempDir()`, and local dev dogfooding uses gitignored `build/maldrek` / `build/verify-home` (cleaned up via `rm -rf build`, never `<appDataDir>/brain/...`, never overwriting global `maldrek` on `PATH`).
 
 ## Domain Failure Modes & Anti-Patterns
 
